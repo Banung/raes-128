@@ -49,7 +49,7 @@ fn open_test_app(cx: &mut TestAppContext) -> AnyWindowHandle {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
-                    size: size(px(1080.), px(840.)),
+                    size: size(px(1200.), px(820.)),
                 })),
                 ..Default::default()
             },
@@ -486,7 +486,23 @@ fn renders_dark_theme_and_visual_trace_explorer(cx: &mut TestAppContext) {
 
         assert!(window.find("trace-flow").visible());
         assert!(window.find("trace-round-0").visible());
+        let round_0_desc = window.find("trace-round-0-desc");
+        assert!(round_0_desc.visible());
+        assert!(
+            round_0_desc.label().is_some_and(|text| text.contains("K0")),
+            "expected round 0 description to contain K0, got {:?}",
+            round_0_desc.label()
+        );
         assert!(window.find("trace-round-1").visible());
+        let round_1_desc = window.find("trace-round-1-desc");
+        assert!(round_1_desc.visible());
+        assert!(
+            round_1_desc
+                .label()
+                .is_some_and(|text| text.contains("SubBytes")),
+            "expected round 1 description to contain SubBytes, got {:?}",
+            round_1_desc.label()
+        );
 
         let viewport_top = window.find("trace-output").bounds().origin.y;
         let round_10_top = window.find("trace-round-10").bounds().origin.y;
@@ -496,6 +512,15 @@ fn renders_dark_theme_and_visual_trace_explorer(cx: &mut TestAppContext) {
             cx,
         );
         assert!(window.find("trace-round-10").visible());
+        let round_10_desc = window.find("trace-round-10-desc");
+        assert!(round_10_desc.visible());
+        assert!(
+            round_10_desc
+                .label()
+                .is_some_and(|text| text.contains("K10")),
+            "expected round 10 description to contain K10, got {:?}",
+            round_10_desc.label()
+        );
 
         window.scroll(
             "trace-output",
@@ -516,4 +541,39 @@ fn renders_dark_theme_and_visual_trace_explorer(cx: &mut TestAppContext) {
         assert!(window.find("trace-round-5").visible());
     })
     .expect("run dark theme and visual trace explorer ui test");
+}
+
+#[gpui_kit::test]
+fn renders_split_pane_workbench_layout(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        let sidebar = window.find("workbench-sidebar");
+        let main = window.find("workbench-main");
+        assert!(sidebar.visible());
+        assert!(main.visible());
+        assert!(
+            sidebar.bounds().origin.x < main.bounds().origin.x,
+            "expected sidebar left of main stage: sidebar={:?}, main={:?}",
+            sidebar.bounds(),
+            main.bounds()
+        );
+
+        let input_bounds = window.find("input-text").bounds();
+        let output_bounds = window.find("output-text").bounds();
+        assert!(
+            input_bounds.origin.x < output_bounds.origin.x,
+            "expected side-by-side input/output panes: input={input_bounds:?}, output={output_bounds:?}"
+        );
+        assert!(
+            input_bounds.size.height > px(300.) && output_bounds.size.height > px(300.),
+            "expected tall full-height editor panes: input={input_bounds:?}, output={output_bounds:?}"
+        );
+
+        window.click("tab-trace", cx);
+        assert!(window.find("workbench-sidebar").visible());
+        assert!(window.find("key-input").visible());
+        assert!(window.find("trace-output").visible());
+    })
+    .expect("run split-pane workbench layout ui test");
 }

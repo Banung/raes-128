@@ -21,7 +21,7 @@ A pure-Rust AES-128 encryption and decryption desktop application built with [`g
   - Visualizes the **Block-0 data flow** strip (`Source block` → optional `IV / Counter` → `AES input` → `AES output` → `Mode output`) alongside **4x4 column-major byte matrices** with emerald highlights for bytes that changed from the previous step.
   - Defaults to the summary view (**Initial / R1 / Final**): **Initial Round**, complete **Round 1** (`SubBytes`, `ShiftRows`, `MixColumns`, `AddRoundKey` or their inverse equivalents), and **Final Round**.
   - Switch to **All 10 Rounds** (`0..=10`), toggle the expandable **Round Keys** schedule (`K0..=K10`), or click **Copy Trace** to copy the formatted monospace report to the clipboard.
-- **Obsidian-Ink Dark Desktop UI**: Built on a dark Obsidian-Ink palette (`#0D1117` canvas, `#131922` surfaces, `#10B981` emerald primary accents) with connected segmented controls, monospace hex editors/indicators, Encrypt, Decrypt, Use Output as Input (swap), Copy Output, Clear / Clear Paths, and an accessible live status bar.
+- **Split-Pane Desktop Workbench (Obsidian-Ink Dark UI)**: Full-bleed `1200×820` desktop shell built on the Obsidian-Ink palette (`#0D1117` canvas, `#131922` surfaces, `#10B981` emerald primary accents) featuring a persistent left parameter/navigation sidebar (`Text`, `File`, `Trace`, 3×2 cipher mode selector, Key/IV inputs with format toggles and random generators, Padding selector, and 1-click NIST presets), a contextual top action toolbar, 50/50 side-by-side full-height monospace Input/Output panes, a horizontal two-stage file pipeline, a full-height scrollable visual Trace canvas, and a slim IDE-style live status bar.
 
 ## Commands
 
