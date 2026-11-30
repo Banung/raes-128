@@ -486,7 +486,23 @@ fn renders_dark_theme_and_visual_trace_explorer(cx: &mut TestAppContext) {
 
         assert!(window.find("trace-flow").visible());
         assert!(window.find("trace-round-0").visible());
+        let round_0_desc = window.find("trace-round-0-desc");
+        assert!(round_0_desc.visible());
+        assert!(
+            round_0_desc.label().is_some_and(|text| text.contains("K0")),
+            "expected round 0 description to contain K0, got {:?}",
+            round_0_desc.label()
+        );
         assert!(window.find("trace-round-1").visible());
+        let round_1_desc = window.find("trace-round-1-desc");
+        assert!(round_1_desc.visible());
+        assert!(
+            round_1_desc
+                .label()
+                .is_some_and(|text| text.contains("SubBytes")),
+            "expected round 1 description to contain SubBytes, got {:?}",
+            round_1_desc.label()
+        );
 
         let viewport_top = window.find("trace-output").bounds().origin.y;
         let round_10_top = window.find("trace-round-10").bounds().origin.y;
@@ -496,6 +512,15 @@ fn renders_dark_theme_and_visual_trace_explorer(cx: &mut TestAppContext) {
             cx,
         );
         assert!(window.find("trace-round-10").visible());
+        let round_10_desc = window.find("trace-round-10-desc");
+        assert!(round_10_desc.visible());
+        assert!(
+            round_10_desc
+                .label()
+                .is_some_and(|text| text.contains("K10")),
+            "expected round 10 description to contain K10, got {:?}",
+            round_10_desc.label()
+        );
 
         window.scroll(
             "trace-output",

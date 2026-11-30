@@ -1,12 +1,12 @@
 //! Visual GPUI renderer for block-0 AES-128 step-by-step traces.
 
 use gpui_kit::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    TestSupportExt, div, px,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, div, px,
 };
 use gpui_kit::component::{StyledExt, h_flex, v_flex};
 
-use crate::aes::{BLOCK_SIZE, FirstBlockModeTrace, RoundTrace, TraceStep, hex_encode};
+use crate::aes::{BLOCK_SIZE, FirstBlockModeTrace, RoundTrace, TraceDirection, TraceStep, hex_encode};
 use crate::ui::theme::DarkPalette;
 
 /// Compares `curr` against `prev` and marks each byte position `0..16` that changed.
@@ -31,6 +31,45 @@ pub fn format_grouped_hex_16(bytes: &[u8; BLOCK_SIZE]) -> String {
         &hex[16..24],
         &hex[24..32]
     )
+}
+
+/// Returns an educational FIPS 197 narrative description for a given AES-128 round and direction.
+pub fn round_description(direction: TraceDirection, round_index: usize) -> String {
+    match direction {
+        TraceDirection::Encrypt => match round_index {
+            0 => "Combines the initial 16-byte AES input state with the original 128-bit cipher key (K0) via bitwise XOR (AddRoundKey) before the main transformation rounds begin.".to_string(),
+            1 => "Applies the full 4-stage AES-128 round pipeline: SubBytes (non-linear S-Box substitution for confusion), ShiftRows (cyclic row shifts), MixColumns (GF(2^8) column mixing for diffusion), and AddRoundKey (XOR with K1).".to_string(),
+            2..=9 => format!(
+                "Repeats the full 4-stage AES-128 round (SubBytes -> ShiftRows -> MixColumns -> AddRoundKey) using expanded round key K{round_index} to amplify confusion and diffusion across all 16 state bytes."
+            ),
+            _ => "Performs SubBytes, ShiftRows, and the final AddRoundKey with K10 (omitting MixColumns per FIPS 197 so encryption and decryption remain structurally symmetric) to produce the final 16-byte AES block.".to_string(),
+        },
+        TraceDirection::Decrypt => match round_index {
+            0 => "Begins decryption by XORing the 16-byte ciphertext block with the final expanded round key (K10) via AddRoundKey to undo the last encryption step.".to_string(),
+            1 => "Reverses encryption round 9 using InvShiftRows (rightward cyclic row shifts), InvSubBytes (inverse S-Box lookup), AddRoundKey with K9, and InvMixColumns (inverse GF(2^8) column mixing).".to_string(),
+            2..=9 => {
+                let key_idx = 10usize.saturating_sub(round_index);
+                format!(
+                    "Unwinds encryption round {key_idx} with InvShiftRows -> InvSubBytes -> AddRoundKey (K{key_idx}) -> InvMixColumns, progressively reversing diffusion and non-linear substitution."
+                )
+            }
+            _ => "Completes decryption with InvShiftRows, InvSubBytes, and the final AddRoundKey using the original cipher key (K0), without InvMixColumns, recovering the original 16-byte AES block.".to_string(),
+        },
+    }
+}
+
+/// Returns a concise educational caption for an individual AES-128 transformation step.
+pub fn step_description(step_name: &str) -> &'static str {
+    match step_name {
+        "SubBytes" => "S-Box byte substitution",
+        "ShiftRows" => "Cyclic left shift (rows 1-3)",
+        "MixColumns" => "GF(2^8) column matrix mix",
+        "AddRoundKey" => "Bitwise XOR with round key",
+        "InvShiftRows" => "Cyclic right shift (rows 1-3)",
+        "InvSubBytes" => "Inverse S-Box substitution",
+        "InvMixColumns" => "Inverse GF(2^8) column mix",
+        _ => "",
+    }
 }
 
 /// Renders the visual block-0 AES-128 trace (data flow, round keys, and 4x4 state matrices).
@@ -102,6 +141,7 @@ pub fn render_visual_trace(
 
         let show_legend = round.round_index == 1;
         root = root.child(render_round_card(
+            trace.block_trace.direction,
             round,
             &mut prev_state,
             show_legend,
@@ -361,13 +401,14 @@ fn render_round_keys_card(
 }
 
 fn render_round_card(
+    direction: TraceDirection,
     round: &RoundTrace,
     prev_state: &mut Option<[u8; BLOCK_SIZE]>,
     show_legend: bool,
     p: &DarkPalette,
     mono_font: SharedString,
 ) -> AnyElement {
-    let mut header = h_flex()
+    let mut header_top = h_flex()
         .justify_between()
         .items_center()
         .gap_2()
@@ -381,13 +422,31 @@ fn render_round_card(
         );
 
     if show_legend {
-        header = header.child(
+        header_top = header_top.child(
             div()
                 .text_size(px(11.0))
                 .text_color(p.text_secondary)
                 .child("Highlighted cells changed from previous step"),
         );
     }
+
+    let description = round_description(direction, round.round_index);
+    let header = v_flex()
+        .gap_1()
+        .w_full()
+        .child(header_top)
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "trace-round-{}-desc",
+                    round.round_index
+                )))
+                .test_support()
+                .aria_label(description.clone())
+                .text_size(px(12.0))
+                .text_color(p.text_secondary)
+                .child(description),
+        );
 
     let mut steps_row = h_flex().gap_2().items_start().flex_wrap();
     for (idx, step) in round.steps.iter().enumerate() {
@@ -426,7 +485,14 @@ fn render_round_card(
                 .gap_3()
                 .w_full()
                 .child(div().w(px(3.0)).rounded(px(2.0)).bg(p.emerald))
-                .child(v_flex().flex_1().gap_2p5().child(header).child(steps_row)),
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2p5()
+                        .child(header)
+                        .child(steps_row),
+                ),
         )
         .into_any_element()
 }
@@ -477,6 +543,45 @@ fn render_step_block(
         matrix = matrix.child(row);
     }
 
+    let changed_count = mask.iter().filter(|&&changed| changed).count();
+    let mut step_header_top = h_flex()
+        .justify_between()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_semibold()
+                .text_color(p.text_primary)
+                .child(step.name),
+        );
+
+    if has_prev {
+        let count_color = if changed_count > 0 {
+            p.emerald_text
+        } else {
+            p.text_dim
+        };
+        step_header_top = step_header_top.child(
+            div()
+                .font_family(mono_font.clone())
+                .text_size(px(11.0))
+                .text_color(count_color)
+                .child(format!("{changed_count}/16 Δ")),
+        );
+    }
+
+    let caption = step_description(step.name);
+    let mut step_header = v_flex().gap_0p5().child(step_header_top);
+    if !caption.is_empty() {
+        step_header = step_header.child(
+            div()
+                .text_size(px(11.0))
+                .text_color(p.text_secondary)
+                .child(caption),
+        );
+    }
+
     let flat_hex = hex_encode(&step.state);
     let mut block = v_flex()
         .gap_1p5()
@@ -485,13 +590,7 @@ fn render_step_block(
         .bg(p.surface_elevated)
         .border_1()
         .border_color(p.border_subtle)
-        .child(
-            div()
-                .text_size(px(12.0))
-                .font_semibold()
-                .text_color(p.text_primary)
-                .child(step.name),
-        )
+        .child(step_header)
         .child(matrix)
         .child(
             v_flex()
@@ -572,5 +671,62 @@ mod tests {
             format_grouped_hex_16(&bytes),
             "2b7e1516 28aed2a6 abf71588 09cf4f3c"
         );
+    }
+
+    #[test]
+    fn round_description_covers_encrypt_and_decrypt_rounds() {
+        let enc_0 = round_description(TraceDirection::Encrypt, 0);
+        assert!(enc_0.contains("K0"));
+
+        let enc_1 = round_description(TraceDirection::Encrypt, 1);
+        assert!(enc_1.contains("SubBytes") && enc_1.contains("K1"));
+
+        let enc_5 = round_description(TraceDirection::Encrypt, 5);
+        assert!(enc_5.contains("K5"));
+
+        let enc_10 = round_description(TraceDirection::Encrypt, 10);
+        assert!(enc_10.contains("K10") && enc_10.contains("omitting MixColumns"));
+
+        let dec_0 = round_description(TraceDirection::Decrypt, 0);
+        assert!(dec_0.contains("K10"));
+
+        let dec_1 = round_description(TraceDirection::Decrypt, 1);
+        assert!(dec_1.contains("K9") && dec_1.contains("InvShiftRows"));
+
+        let dec_5 = round_description(TraceDirection::Decrypt, 5);
+        assert!(dec_5.contains("K5"));
+
+        let dec_10 = round_description(TraceDirection::Decrypt, 10);
+        assert!(dec_10.contains("K0") && dec_10.contains("without InvMixColumns"));
+    }
+
+    #[test]
+    fn step_description_covers_all_aes_steps() {
+        let steps = [
+            "SubBytes",
+            "ShiftRows",
+            "MixColumns",
+            "AddRoundKey",
+            "InvShiftRows",
+            "InvSubBytes",
+            "InvMixColumns",
+        ];
+
+        let descriptions: Vec<&str> = steps.iter().map(|name| step_description(name)).collect();
+        for (name, desc) in steps.iter().zip(descriptions.iter()) {
+            assert!(
+                !desc.is_empty(),
+                "expected non-empty step description for {name}"
+            );
+        }
+
+        let unique: std::collections::HashSet<&str> = descriptions.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            steps.len(),
+            "expected distinct descriptions for all 7 AES step names"
+        );
+
+        assert_eq!(step_description("UnknownStep"), "");
     }
 }
