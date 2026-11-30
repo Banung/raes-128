@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{
     AppContext, ClipboardItem, Context, Div, ElementId, Entity, IntoElement, ParentElement,
     PathPromptOptions, Render, Role, SharedString, Styled, TestSupportExt, Window, div,
-    prelude::*, px,
+    prelude::*, px, relative,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, StyledExt,
@@ -64,12 +64,10 @@ impl RaesApp {
         let input_text = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Enter plaintext to encrypt or ciphertext to decrypt...")
-                .rows(4)
         });
         let output_text = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Result will appear here...")
-                .rows(4)
         });
         let file_input_path = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Path to input file on disk...")
@@ -442,30 +440,806 @@ fn section_label(text: impl Into<SharedString>, p: &DarkPalette) -> Div {
 }
 
 impl RaesApp {
-    fn render_text_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = DarkPalette::new();
+    fn render_nav_item(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        tab: WorkspaceTab,
+        status: &'static str,
+        p: &DarkPalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.active_tab == tab;
+        let indicator = div().w(px(3.0)).h(px(18.0)).rounded(px(2.0));
+        let indicator = if active {
+            indicator.bg(p.emerald)
+        } else {
+            indicator
+        };
+
+        let btn = Button::new(id).small().w_full().label(label);
+        let btn = if active {
+            btn.secondary()
+        } else {
+            btn.ghost()
+        };
+
+        h_flex()
+            .items_center()
+            .gap_1p5()
+            .w_full()
+            .child(indicator)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(btn.on_click(cx.listener(move |this, _, _, cx| {
+                        this.active_tab = tab;
+                        this.set_status(status, false);
+                        cx.notify();
+                    }))),
+            )
+    }
+
+    fn render_mode_row(
+        &self,
+        modes: [CipherMode; 3],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        h_flex().gap_1().children(modes.into_iter().map(|mode| {
+            segment_button(
+                mode_button_id(mode),
+                mode.name(),
+                self.mode == mode,
+                false,
+                SegmentEmphasis::Primary,
+            )
+            .flex_1()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.mode = mode;
+                this.set_status(format!("Mode set to {}", mode.name()), false);
+                cx.notify();
+            }))
+        }))
+    }
+
+    fn render_sidebar(&self, p: &DarkPalette, cx: &mut Context<Self>) -> impl IntoElement {
         let mono_font = cx.theme().mono_font_family.clone();
+        let requires_iv = self.mode.requires_iv();
         let uses_padding = self.mode.uses_padding();
 
-        v_flex()
-            .gap_2()
-            .w_full()
-            // Row 1: Hairline-divided Format & Padding Options Strip
+        let key_len_text =
+            format_length_indicator(self.key_input.read(cx).value().as_ref(), self.key_format);
+        let iv_len_text = if requires_iv {
+            format_length_indicator(self.iv_input.read(cx).value().as_ref(), self.iv_format)
+        } else {
+            "Not required".to_string()
+        };
+
+        div()
+            .id("workbench-sidebar")
+            .test_support()
+            .w(px(308.0))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(p.surface_recessed)
+            .border_r_1()
+            .border_color(p.border)
+            // Brand Header
             .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .gap_3()
-                    .pb_2()
+                div()
+                    .px_4()
+                    .py_3()
                     .border_b_1()
                     .border_color(p.border_subtle)
                     .child(
                         h_flex()
+                            .items_baseline()
                             .gap_2()
-                            .items_center()
-                            .child(section_label("Plaintext", &p))
                             .child(
-                                segmented_track(&p)
+                                div()
+                                    .id("app-title")
+                                    .test_support()
+                                    .aria_label("RAES-128")
+                                    .text_size(px(20.0))
+                                    .font_semibold()
+                                    .text_color(p.text_primary)
+                                    .child("RAES-128"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(p.text_secondary)
+                                    .child("FIPS 197"),
+                            ),
+                    ),
+            )
+            // Scrollable Sidebar Body
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scrollbar()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            // Vertical Workspace Navigation
+                            .child(
+                                v_flex()
+                                    .px_3()
+                                    .py_2p5()
+                                    .gap_1()
+                                    .child(self.render_nav_item(
+                                        "tab-text",
+                                        "Text",
+                                        WorkspaceTab::Text,
+                                        "Switched to Text mode",
+                                        p,
+                                        cx,
+                                    ))
+                                    .child(self.render_nav_item(
+                                        "tab-file",
+                                        "File",
+                                        WorkspaceTab::File,
+                                        "Switched to File mode",
+                                        p,
+                                        cx,
+                                    ))
+                                    .child(self.render_nav_item(
+                                        "tab-trace",
+                                        "Trace",
+                                        WorkspaceTab::Trace,
+                                        "Switched to Step-by-Step Trace view",
+                                        p,
+                                        cx,
+                                    )),
+                            )
+                            // Cipher Parameters Inspector
+                            .child(
+                                v_flex()
+                                    .px_3p5()
+                                    .py_3()
+                                    .gap_3()
+                                    .border_t_1()
+                                    .border_color(p.border_subtle)
+                                    // Cipher mode
+                                    .child(
+                                        v_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .child(section_label("Cipher mode", p))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.0))
+                                                            .text_color(p.text_dim)
+                                                            .child(if requires_iv {
+                                                                "IV req."
+                                                            } else {
+                                                                "No IV"
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .gap_1()
+                                                    .p(px(3.0))
+                                                    .rounded(px(8.0))
+                                                    .bg(p.canvas)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .child(self.render_mode_row(
+                                                        [
+                                                            CipherMode::Ecb,
+                                                            CipherMode::Cbc,
+                                                            CipherMode::Pcbc,
+                                                        ],
+                                                        cx,
+                                                    ))
+                                                    .child(self.render_mode_row(
+                                                        [
+                                                            CipherMode::Cfb,
+                                                            CipherMode::Ofb,
+                                                            CipherMode::Ctr,
+                                                        ],
+                                                        cx,
+                                                    )),
+                                            ),
+                                    )
+                                    // Key
+                                    .child(
+                                        v_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(section_label("Key", p))
+                                                    .child(
+                                                        segmented_track(p)
+                                                            .child(
+                                                                segment_button(
+                                                                    "key-fmt-utf8",
+                                                                    "UTF-8",
+                                                                    self.key_format
+                                                                        == KeyFormat::Utf8,
+                                                                    false,
+                                                                    SegmentEmphasis::Secondary,
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.key_format =
+                                                                            KeyFormat::Utf8;
+                                                                        this.set_status(
+                                                                            "Key format set to UTF-8 (16 B)",
+                                                                            false,
+                                                                        );
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            )
+                                                            .child(
+                                                                segment_button(
+                                                                    "key-fmt-hex",
+                                                                    "Hex",
+                                                                    self.key_format
+                                                                        == KeyFormat::Hex,
+                                                                    false,
+                                                                    SegmentEmphasis::Secondary,
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.key_format =
+                                                                            KeyFormat::Hex;
+                                                                        this.set_status(
+                                                                            "Key format set to Hex (32 chars)",
+                                                                            false,
+                                                                        );
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .child(
+                                                        Input::new(&self.key_input)
+                                                            .id("key-input")
+                                                            .aria_label("AES-128 Key")
+                                                            .flex_1(),
+                                                    )
+                                                    .child(
+                                                        Button::new("btn-gen-key")
+                                                            .small()
+                                                            .outline()
+                                                            .label("Rnd")
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    this.key_format =
+                                                                        KeyFormat::Hex;
+                                                                    let hex =
+                                                                        generate_random_hex_16();
+                                                                    this.key_input.update(
+                                                                        cx,
+                                                                        |state, cx| {
+                                                                            state.set_value(
+                                                                                hex, window, cx,
+                                                                            )
+                                                                        },
+                                                                    );
+                                                                    this.set_status(
+                                                                        "Generated random 128-bit key (Hex)",
+                                                                        false,
+                                                                    );
+                                                                    cx.notify();
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .font_family(mono_font.clone())
+                                                    .text_color(p.text_secondary)
+                                                    .child(key_len_text),
+                                            ),
+                                    )
+                                    // IV / Counter
+                                    .child(
+                                        v_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(section_label("IV / Counter", p))
+                                                    .child(
+                                                        segmented_track(p)
+                                                            .child(
+                                                                segment_button(
+                                                                    "iv-fmt-hex",
+                                                                    "Hex",
+                                                                    self.iv_format
+                                                                        == KeyFormat::Hex,
+                                                                    !requires_iv,
+                                                                    SegmentEmphasis::Secondary,
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.iv_format =
+                                                                            KeyFormat::Hex;
+                                                                        this.set_status(
+                                                                            "IV format set to Hex (32 chars)",
+                                                                            false,
+                                                                        );
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            )
+                                                            .child(
+                                                                segment_button(
+                                                                    "iv-fmt-utf8",
+                                                                    "UTF-8",
+                                                                    self.iv_format
+                                                                        == KeyFormat::Utf8,
+                                                                    !requires_iv,
+                                                                    SegmentEmphasis::Secondary,
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.iv_format =
+                                                                            KeyFormat::Utf8;
+                                                                        this.set_status(
+                                                                            "IV format set to UTF-8 (16 B)",
+                                                                            false,
+                                                                        );
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .child(
+                                                        Input::new(&self.iv_input)
+                                                            .id("iv-input")
+                                                            .aria_label("Initialization Vector")
+                                                            .disabled(!requires_iv)
+                                                            .flex_1(),
+                                                    )
+                                                    .child(
+                                                        Button::new("btn-gen-iv")
+                                                            .small()
+                                                            .outline()
+                                                            .label("Rnd")
+                                                            .disabled(!requires_iv)
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    this.iv_format = KeyFormat::Hex;
+                                                                    let hex =
+                                                                        generate_random_hex_16();
+                                                                    this.iv_input.update(
+                                                                        cx,
+                                                                        |state, cx| {
+                                                                            state.set_value(
+                                                                                hex, window, cx,
+                                                                            )
+                                                                        },
+                                                                    );
+                                                                    this.set_status(
+                                                                        "Generated random 128-bit IV (Hex)",
+                                                                        false,
+                                                                    );
+                                                                    cx.notify();
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .font_family(mono_font)
+                                                    .text_color(if requires_iv {
+                                                        p.text_secondary
+                                                    } else {
+                                                        p.text_dim
+                                                    })
+                                                    .child(iv_len_text),
+                                            ),
+                                    )
+                                    // Padding
+                                    .child(
+                                        v_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(section_label("Padding", p))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.0))
+                                                            .text_color(p.text_dim)
+                                                            .child(if !uses_padding {
+                                                                "Stream mode"
+                                                            } else {
+                                                                ""
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(
+                                                segmented_track(p)
+                                                    .w_full()
+                                                    .child(
+                                                        segment_button(
+                                                            "pad-pkcs7",
+                                                            PaddingMode::Pkcs7.label(),
+                                                            self.padding_mode == PaddingMode::Pkcs7,
+                                                            !uses_padding,
+                                                            SegmentEmphasis::Secondary,
+                                                        )
+                                                        .flex_1()
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.padding_mode = PaddingMode::Pkcs7;
+                                                            this.set_status(
+                                                                "Padding set to PKCS#7",
+                                                                false,
+                                                            );
+                                                            cx.notify();
+                                                        })),
+                                                    )
+                                                    .child(
+                                                        segment_button(
+                                                            "pad-none",
+                                                            PaddingMode::None.label(),
+                                                            self.padding_mode == PaddingMode::None,
+                                                            !uses_padding,
+                                                            SegmentEmphasis::Secondary,
+                                                        )
+                                                        .flex_1()
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.padding_mode = PaddingMode::None;
+                                                            this.set_status(
+                                                                "Padding set to None (Raw)",
+                                                                false,
+                                                            );
+                                                            cx.notify();
+                                                        })),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                            // Test Vectors List
+                            .child(
+                                v_flex()
+                                    .px_3p5()
+                                    .py_3()
+                                    .gap_1p5()
+                                    .border_t_1()
+                                    .border_color(p.border_subtle)
+                                    .child(section_label("Test vectors", p))
+                                    .children(STANDARD_TEST_VECTORS.into_iter().map(|preset| {
+                                        Button::new(SharedString::from(format!(
+                                            "preset-{}",
+                                            preset.id
+                                        )))
+                                        .small()
+                                        .outline()
+                                        .w_full()
+                                        .label(format!("› {}", preset.label))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.apply_test_vector_preset(preset, window, cx);
+                                        }))
+                                    })),
+                            ),
+                    ),
+            )
+    }
+
+    fn render_toolbar(&self, p: &DarkPalette, cx: &mut Context<Self>) -> impl IntoElement {
+        let uses_padding = self.mode.uses_padding();
+
+        let (title, subtitle) = match self.active_tab {
+            WorkspaceTab::Text => (
+                "Text Cipher",
+                format!(
+                    "AES-128-{} · {}",
+                    self.mode.name(),
+                    if uses_padding {
+                        self.padding_mode.label()
+                    } else {
+                        "Stream"
+                    }
+                ),
+            ),
+            WorkspaceTab::File => (
+                "File Cipher",
+                format!(
+                    "AES-128-{} · {}",
+                    self.mode.name(),
+                    if uses_padding {
+                        self.padding_mode.label()
+                    } else {
+                        "Stream"
+                    }
+                ),
+            ),
+            WorkspaceTab::Trace => {
+                let trace_sub = match &self.last_trace {
+                    Some(trace) => format!(
+                        "AES-128-{} · {} · Core: {}",
+                        trace.mode.name(),
+                        trace.operation.label(),
+                        trace.block_trace.direction.label()
+                    ),
+                    None => "No trace captured yet".to_string(),
+                };
+                ("Step-by-Step Trace", trace_sub)
+            }
+        };
+
+        let actions = match self.active_tab {
+            WorkspaceTab::Text => h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    Button::new("btn-encrypt")
+                        .small()
+                        .primary()
+                        .label("Encrypt")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.run_operation(true, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("btn-decrypt")
+                        .small()
+                        .outline()
+                        .label("Decrypt")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.run_operation(false, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("btn-swap")
+                        .small()
+                        .ghost()
+                        .label("Use Output as Input")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let output = this.output_text.read(cx).value();
+                            this.input_text
+                                .update(cx, |state, cx| state.set_value(output, window, cx));
+                            this.output_text
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.set_status("Moved output to input", false);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("btn-clear")
+                        .small()
+                        .ghost()
+                        .label("Clear")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.input_text
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.output_text
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.set_status("Cleared", false);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            WorkspaceTab::File => h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    Button::new("btn-file-encrypt")
+                        .small()
+                        .primary()
+                        .label("Encrypt File")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.run_file_operation(true, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("btn-file-decrypt")
+                        .small()
+                        .outline()
+                        .label("Decrypt File")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.run_file_operation(false, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("btn-file-swap")
+                        .small()
+                        .ghost()
+                        .label("Use Output as Input")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let output = this.file_output_path.read(cx).value();
+                            this.file_input_path
+                                .update(cx, |state, cx| state.set_value(output, window, cx));
+                            this.file_output_path
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.set_status("Moved output file path to input", false);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("btn-file-clear")
+                        .small()
+                        .ghost()
+                        .label("Clear Paths")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.file_input_path
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.file_output_path
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.set_status("Cleared file paths", false);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            WorkspaceTab::Trace => {
+                let keys_button = Button::new("trace-toggle-keys")
+                    .small()
+                    .label("Round Keys");
+                let keys_button = if self.trace_show_round_keys {
+                    keys_button.secondary()
+                } else {
+                    keys_button.outline()
+                };
+
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        segmented_track(p)
+                            .child(
+                                segment_button(
+                                    "trace-mode-summary",
+                                    "Initial / R1 / Final",
+                                    !self.trace_show_all_rounds,
+                                    false,
+                                    SegmentEmphasis::Primary,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.trace_show_all_rounds = false;
+                                    this.set_status(
+                                        "Showing summary trace (Initial Round, Round 1, Final Round)",
+                                        false,
+                                    );
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                segment_button(
+                                    "trace-mode-all",
+                                    "All 10 Rounds",
+                                    self.trace_show_all_rounds,
+                                    false,
+                                    SegmentEmphasis::Primary,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.trace_show_all_rounds = true;
+                                    this.set_status(
+                                        "Showing full 10-round trace and all 11 round keys",
+                                        false,
+                                    );
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(keys_button.on_click(cx.listener(|this, _, _, cx| {
+                        this.trace_show_round_keys = !this.trace_show_round_keys;
+                        if this.trace_show_round_keys {
+                            this.set_status("Showing expanded round keys", false);
+                        } else {
+                            this.set_status("Hidden expanded round keys", false);
+                        }
+                        cx.notify();
+                    })))
+                    .child(
+                        Button::new("btn-copy-trace")
+                            .small()
+                            .outline()
+                            .label("Copy Trace")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let text = this
+                                    .last_trace
+                                    .as_ref()
+                                    .map(|t| format_trace_text(t, this.trace_show_all_rounds));
+                                match text {
+                                    Some(text) if !text.is_empty() => {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                        this.set_status("Copied trace to clipboard", false);
+                                    }
+                                    _ => {
+                                        this.set_status("No trace to copy", false);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }
+        };
+
+        h_flex()
+            .h(px(52.0))
+            .flex_shrink_0()
+            .w_full()
+            .px_5()
+            .border_b_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .justify_between()
+            .items_center()
+            .gap_3()
+            .child(
+                h_flex()
+                    .items_baseline()
+                    .gap_3()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_semibold()
+                            .text_color(p.text_primary)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(p.text_secondary)
+                            .child(subtitle),
+                    ),
+            )
+            .child(actions)
+    }
+
+    fn render_text_workspace(&self, p: &DarkPalette, cx: &mut Context<Self>) -> impl IntoElement {
+        let mono_font = cx.theme().mono_font_family.clone();
+
+        h_flex()
+            .size_full()
+            .min_h_0()
+            // Left Pane: Input
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(p.border)
+                    .child(
+                        h_flex()
+                            .h(px(40.0))
+                            .flex_shrink_0()
+                            .px_4()
+                            .bg(p.surface)
+                            .border_b_1()
+                            .border_color(p.border_subtle)
+                            .justify_between()
+                            .items_center()
+                            .child(section_label("Input", p))
+                            .child(
+                                segmented_track(p)
                                     .child(
                                         segment_button(
                                             "pt-fmt-utf8",
@@ -497,510 +1271,298 @@ impl RaesApp {
                             ),
                     )
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(section_label("Padding", &p))
-                            .child(
-                                segmented_track(&p)
-                                    .child(
-                                        segment_button(
-                                            "pad-pkcs7",
-                                            PaddingMode::Pkcs7.label(),
-                                            self.padding_mode == PaddingMode::Pkcs7,
-                                            !uses_padding,
-                                            SegmentEmphasis::Secondary,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.padding_mode = PaddingMode::Pkcs7;
-                                            this.set_status("Padding set to PKCS#7", false);
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        segment_button(
-                                            "pad-none",
-                                            PaddingMode::None.label(),
-                                            self.padding_mode == PaddingMode::None,
-                                            !uses_padding,
-                                            SegmentEmphasis::Secondary,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.padding_mode = PaddingMode::None;
-                                            this.set_status("Padding set to None (Raw)", false);
-                                            cx.notify();
-                                        })),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(section_label("Ciphertext", &p))
-                            .child(
-                                segmented_track(&p)
-                                    .child(
-                                        segment_button(
-                                            "ct-fmt-hex",
-                                            CiphertextFormat::Hex.label(),
-                                            self.ciphertext_format == CiphertextFormat::Hex,
-                                            false,
-                                            SegmentEmphasis::Secondary,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.ciphertext_format = CiphertextFormat::Hex;
-                                            this.set_status("Ciphertext format set to Hex", false);
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        segment_button(
-                                            "ct-fmt-base64",
-                                            CiphertextFormat::Base64.label(),
-                                            self.ciphertext_format == CiphertextFormat::Base64,
-                                            false,
-                                            SegmentEmphasis::Secondary,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.ciphertext_format = CiphertextFormat::Base64;
-                                            this.set_status(
-                                                "Ciphertext format set to Base64",
-                                                false,
-                                            );
-                                            cx.notify();
-                                        })),
-                                    ),
-                            ),
-                    ),
-            )
-            // Row 2: Compact Test Vectors Bar
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .gap_2()
-                    .child(section_label("Test vectors", &p))
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .children(STANDARD_TEST_VECTORS.into_iter().map(|preset| {
-                                Button::new(SharedString::from(format!("preset-{}", preset.id)))
-                                    .small()
-                                    .outline()
-                                    .label(preset.label)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.apply_test_vector_preset(preset, window, cx);
-                                    }))
-                            })),
-                    ),
-            )
-            // Input Textarea
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(section_label("Input (Plaintext / Ciphertext)", &p))
-                    .child(
                         div()
                             .id("input-text")
                             .test_support()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
                             .w_full()
+                            .p_3()
+                            .bg(p.canvas)
                             .font_family(mono_font.clone())
                             .child(
                                 Textarea::new(&self.input_text)
                                     .accessibility_id("input-text")
                                     .aria_label("Input Text")
-                                    .h(px(96.0)),
+                                    .appearance(false)
+                                    .h(relative(1.0)),
                             ),
                     ),
             )
-            // Action Bar
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        Button::new("btn-encrypt")
-                            .primary()
-                            .label("Encrypt")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_operation(true, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-decrypt")
-                            .outline()
-                            .label("Decrypt")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_operation(false, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-swap")
-                            .ghost()
-                            .label("Use Output as Input")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let output = this.output_text.read(cx).value();
-                                this.input_text
-                                    .update(cx, |state, cx| state.set_value(output, window, cx));
-                                this.output_text
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                                this.set_status("Moved output to input", false);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-copy")
-                            .ghost()
-                            .label("Copy Output")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let text = this.output_text.read(cx).value();
-                                if text.is_empty() {
-                                    this.set_status("Nothing to copy", false);
-                                } else {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-                                    this.set_status("Copied output to clipboard", false);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-clear")
-                            .ghost()
-                            .label("Clear")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.input_text
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                                this.output_text
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                                this.set_status("Cleared", false);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            // Output Textarea
+            // Right Pane: Output
             .child(
                 v_flex()
-                    .gap_1()
-                    .child(section_label("Output", &p))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        h_flex()
+                            .h(px(40.0))
+                            .flex_shrink_0()
+                            .px_4()
+                            .bg(p.surface)
+                            .border_b_1()
+                            .border_color(p.border_subtle)
+                            .justify_between()
+                            .items_center()
+                            .child(section_label("Output", p))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        segmented_track(p)
+                                            .child(
+                                                segment_button(
+                                                    "ct-fmt-hex",
+                                                    CiphertextFormat::Hex.label(),
+                                                    self.ciphertext_format == CiphertextFormat::Hex,
+                                                    false,
+                                                    SegmentEmphasis::Secondary,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.ciphertext_format = CiphertextFormat::Hex;
+                                                    this.set_status(
+                                                        "Ciphertext format set to Hex",
+                                                        false,
+                                                    );
+                                                    cx.notify();
+                                                })),
+                                            )
+                                            .child(
+                                                segment_button(
+                                                    "ct-fmt-base64",
+                                                    CiphertextFormat::Base64.label(),
+                                                    self.ciphertext_format
+                                                        == CiphertextFormat::Base64,
+                                                    false,
+                                                    SegmentEmphasis::Secondary,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.ciphertext_format =
+                                                        CiphertextFormat::Base64;
+                                                    this.set_status(
+                                                        "Ciphertext format set to Base64",
+                                                        false,
+                                                    );
+                                                    cx.notify();
+                                                })),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("btn-copy")
+                                            .small()
+                                            .ghost()
+                                            .label("Copy Output")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let text = this.output_text.read(cx).value();
+                                                if text.is_empty() {
+                                                    this.set_status("Nothing to copy", false);
+                                                } else {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(text.to_string()),
+                                                    );
+                                                    this.set_status(
+                                                        "Copied output to clipboard",
+                                                        false,
+                                                    );
+                                                }
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
                     .child(
                         div()
                             .id("output-text")
                             .test_support()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
                             .w_full()
+                            .p_3()
+                            .bg(p.canvas)
                             .font_family(mono_font)
                             .child(
                                 Textarea::new(&self.output_text)
                                     .accessibility_id("output-text")
                                     .aria_label("Output Text")
                                     .readonly(true)
-                                    .h(px(96.0)),
+                                    .appearance(false)
+                                    .h(relative(1.0)),
                             ),
                     ),
             )
     }
 
-    fn render_file_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = DarkPalette::new();
+    fn render_file_workspace(&self, p: &DarkPalette, cx: &mut Context<Self>) -> impl IntoElement {
+        let mono_font = cx.theme().mono_font_family.clone();
 
         v_flex()
-            .gap_2p5()
-            .w_full()
-            // Single elevated File Workspace surface
+            .size_full()
+            .p_6()
+            .gap_5()
+            // Horizontal Two-Stage Transfer Row
             .child(
-                v_flex()
-                    .p_3()
-                    .gap_2p5()
-                    .rounded(px(10.0))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
+                h_flex()
+                    .w_full()
+                    .gap_4()
+                    .items_stretch()
+                    // Source file card
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(div().w(px(88.0)).child(section_label("Input file", &p)))
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .p_4()
+                            .gap_3()
+                            .rounded(px(10.0))
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.border)
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(section_label("Source file", p))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(p.text_secondary)
+                                            .child("Choose any binary or text file on disk."),
+                                    ),
+                            )
                             .child(
                                 Input::new(&self.file_input_path)
                                     .id("file-input-path")
                                     .aria_label("Input File Path")
-                                    .flex_1(),
+                                    .w_full(),
                             )
                             .child(
-                                Button::new("btn-browse-input")
-                                    .small()
-                                    .outline()
-                                    .label("Browse...")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.browse_input_file(window, cx);
-                                    })),
+                                h_flex().child(
+                                    Button::new("btn-browse-input")
+                                        .small()
+                                        .outline()
+                                        .label("Browse...")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.browse_input_file(window, cx);
+                                        })),
+                                ),
                             ),
                     )
+                    // Center Pipeline Indicator
                     .child(
-                        h_flex()
-                            .gap_2()
+                        v_flex()
                             .items_center()
-                            .child(div().w(px(88.0)).child(section_label("Output file", &p)))
+                            .justify_center()
+                            .gap_1()
+                            .px_1()
+                            .child(
+                                div()
+                                    .text_size(px(18.0))
+                                    .text_color(p.emerald)
+                                    .child("→"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.0))
+                                    .text_color(p.text_secondary)
+                                    .child(format!("AES-128-{}", self.mode.name())),
+                            ),
+                    )
+                    // Destination file card
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .p_4()
+                            .gap_3()
+                            .rounded(px(10.0))
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.border)
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(section_label("Destination file", p))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(p.text_secondary)
+                                            .child(
+                                                "Leave blank to auto-suggest a safe output path.",
+                                            ),
+                                    ),
+                            )
                             .child(
                                 Input::new(&self.file_output_path)
                                     .id("file-output-path")
                                     .aria_label("Output File Path")
-                                    .flex_1(),
+                                    .w_full(),
                             )
                             .child(
-                                Button::new("btn-browse-output")
-                                    .small()
-                                    .outline()
-                                    .label("Save As...")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.browse_output_file(window, cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(p.text_secondary)
-                            .child(
-                                "Supports arbitrary binary files up to 128 MiB. Input files are never overwritten in place.",
+                                h_flex().child(
+                                    Button::new("btn-browse-output")
+                                        .small()
+                                        .outline()
+                                        .label("Save As...")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.browse_output_file(window, cx);
+                                        })),
+                                ),
                             ),
                     ),
             )
-            // File Action Bar
+            // Calm safety footnote
             .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
+                div()
+                    .text_size(px(12.0))
+                    .text_color(p.text_secondary)
                     .child(
-                        Button::new("btn-file-encrypt")
-                            .primary()
-                            .label("Encrypt File")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_file_operation(true, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-file-decrypt")
-                            .outline()
-                            .label("Decrypt File")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_file_operation(false, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-file-swap")
-                            .ghost()
-                            .label("Use Output as Input")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let output = this.file_output_path.read(cx).value();
-                                this.file_input_path
-                                    .update(cx, |state, cx| state.set_value(output, window, cx));
-                                this.file_output_path
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                                this.set_status("Moved output file path to input", false);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-file-clear")
-                            .ghost()
-                            .label("Clear Paths")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.file_input_path
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                                this.file_output_path
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                                this.set_status("Cleared file paths", false);
-                                cx.notify();
-                            })),
+                        "Supports arbitrary binary files up to 128 MiB. Input files are never overwritten in place; output is written atomically via a temporary file.",
                     ),
             )
     }
 
     fn render_trace_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = DarkPalette::new();
         let mono_font = cx.theme().mono_font_family.clone();
-        let summary_text = match &self.last_trace {
-            Some(trace) => format!(
-                "AES-128-{} · {} · Core: {}",
-                trace.mode.name(),
-                trace.operation.label(),
-                trace.block_trace.direction.label()
-            ),
-            None => "No trace captured yet".to_string(),
-        };
         let formatted_trace = self
             .last_trace
             .as_ref()
             .map(|t| format_trace_text(t, self.trace_show_all_rounds))
             .unwrap_or_default();
 
-        let keys_button = Button::new("trace-toggle-keys")
-            .small()
-            .label("Round Keys");
-        let keys_button = if self.trace_show_round_keys {
-            keys_button.secondary()
-        } else {
-            keys_button.outline()
-        };
-
-        v_flex()
+        div()
+            .id("trace-output")
+            .test_support()
+            .aria_label("Step-by-Step Trace")
+            .aria_value(SharedString::from(formatted_trace))
+            .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
-            .gap_3()
-            .w_full()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .gap_3()
-                    .w_full()
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
-                    .rounded(px(10.0))
-                    .px_3()
-                    .py_2p5()
-                    .child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_semibold()
-                                    .text_color(p.text_primary)
-                                    .child("Step-by-step trace"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_secondary)
-                                    .child(summary_text),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                segmented_track(&p)
-                                    .child(
-                                        segment_button(
-                                            "trace-mode-summary",
-                                            "Initial / R1 / Final",
-                                            !self.trace_show_all_rounds,
-                                            false,
-                                            SegmentEmphasis::Primary,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.trace_show_all_rounds = false;
-                                            this.set_status(
-                                                "Showing summary trace (Initial Round, Round 1, Final Round)",
-                                                false,
-                                            );
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        segment_button(
-                                            "trace-mode-all",
-                                            "All 10 Rounds",
-                                            self.trace_show_all_rounds,
-                                            false,
-                                            SegmentEmphasis::Primary,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.trace_show_all_rounds = true;
-                                            this.set_status(
-                                                "Showing full 10-round trace and all 11 round keys",
-                                                false,
-                                            );
-                                            cx.notify();
-                                        })),
-                                    ),
-                            )
-                            .child(keys_button.on_click(cx.listener(|this, _, _, cx| {
-                                this.trace_show_round_keys = !this.trace_show_round_keys;
-                                if this.trace_show_round_keys {
-                                    this.set_status("Showing expanded round keys", false);
-                                } else {
-                                    this.set_status("Hidden expanded round keys", false);
-                                }
-                                cx.notify();
-                            })))
-                            .child(
-                                Button::new("btn-copy-trace")
-                                    .small()
-                                    .outline()
-                                    .label("Copy Trace")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let text = this.last_trace.as_ref().map(|t| {
-                                            format_trace_text(t, this.trace_show_all_rounds)
-                                        });
-                                        match text {
-                                            Some(text) if !text.is_empty() => {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    text,
-                                                ));
-                                                this.set_status("Copied trace to clipboard", false);
-                                            }
-                                            _ => {
-                                                this.set_status("No trace to copy", false);
-                                            }
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            )
+            .size_full()
             .child(
                 div()
-                    .id("trace-output")
-                    .test_support()
-                    .aria_label("Step-by-Step Trace")
-                    .aria_value(SharedString::from(formatted_trace))
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .overflow_y_scrollbar()
-                            .child(render_visual_trace(
-                                self.last_trace.as_ref(),
-                                self.trace_show_all_rounds,
-                                self.trace_show_round_keys,
-                                mono_font,
-                            )),
-                    ),
+                    .overflow_y_scrollbar()
+                    .p_5()
+                    .child(render_visual_trace(
+                        self.last_trace.as_ref(),
+                        self.trace_show_all_rounds,
+                        self.trace_show_round_keys,
+                        mono_font,
+                    )),
             )
     }
-}
 
-impl Render for RaesApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let workspace_content = match self.active_tab {
-            WorkspaceTab::Text => self.render_text_workspace(cx).into_any_element(),
-            WorkspaceTab::File => self.render_file_workspace(cx).into_any_element(),
-            WorkspaceTab::Trace => self.render_trace_workspace(cx).into_any_element(),
-        };
-
-        let p = DarkPalette::new();
+    fn render_status_bar(&self, p: &DarkPalette, cx: &Context<Self>) -> impl IntoElement {
         let mono_font = cx.theme().mono_font_family.clone();
-        let requires_iv = self.mode.requires_iv();
-
-        let key_len_text =
-            format_length_indicator(self.key_input.read(cx).value().as_ref(), self.key_format);
-        let iv_len_text = if requires_iv {
-            format_length_indicator(self.iv_input.read(cx).value().as_ref(), self.iv_format)
-        } else {
-            "Not required".to_string()
-        };
+        let uses_padding = self.mode.uses_padding();
 
         let (status_bg, status_border, status_text_color) = if self.status_is_error {
             (p.danger_tint, p.danger, p.danger)
@@ -1008,360 +1570,94 @@ impl Render for RaesApp {
             (p.surface, p.border, p.text_secondary)
         };
 
-        let mut root = v_flex()
-            .size_full()
-            .px_5()
-            .py_4()
-            .gap_2p5()
-            .bg(p.canvas)
-            .text_color(p.text_primary)
-            // Single-line compact masthead + segmented workspace switcher
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .items_baseline()
-                            .gap_2p5()
-                            .child(
-                                div()
-                                    .id("app-title")
-                                    .test_support()
-                                    .aria_label("RAES-128")
-                                    .text_size(px(22.0))
-                                    .font_semibold()
-                                    .text_color(p.text_primary)
-                                    .child("RAES-128"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_secondary)
-                                    .child("AES-128 · FIPS 197"),
-                            ),
-                    )
-                    .child(
-                        segmented_track(&p)
-                            .child(
-                                segment_button(
-                                    "tab-text",
-                                    "Text",
-                                    self.active_tab == WorkspaceTab::Text,
-                                    false,
-                                    SegmentEmphasis::Primary,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_tab = WorkspaceTab::Text;
-                                    this.set_status("Switched to Text mode", false);
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                segment_button(
-                                    "tab-file",
-                                    "File",
-                                    self.active_tab == WorkspaceTab::File,
-                                    false,
-                                    SegmentEmphasis::Primary,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_tab = WorkspaceTab::File;
-                                    this.set_status("Switched to File mode", false);
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                segment_button(
-                                    "tab-trace",
-                                    "Trace",
-                                    self.active_tab == WorkspaceTab::Trace,
-                                    false,
-                                    SegmentEmphasis::Primary,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_tab = WorkspaceTab::Trace;
-                                    this.set_status("Switched to Step-by-Step Trace view", false);
-                                    cx.notify();
-                                })),
-                            ),
-                    ),
-            );
+        let summary = format!(
+            "AES-128-{} · {} · {} → {}",
+            self.mode.name(),
+            if uses_padding {
+                self.padding_mode.label()
+            } else {
+                "Stream"
+            },
+            self.plaintext_format.label(),
+            self.ciphertext_format.label()
+        );
 
-        if self.active_tab != WorkspaceTab::Trace {
-            // Unified Configuration Surface (Cipher Mode, Key, IV / Counter)
-            root = root.child(
-                v_flex()
-                    .p_3()
-                    .gap_2p5()
-                    .rounded(px(10.0))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
-                    // Section 1: Cipher mode
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                h_flex()
-                                    .gap_3()
-                                    .items_center()
-                                    .child(section_label("Cipher mode", &p))
-                                    .child(segmented_track(&p).children(
-                                        CipherMode::ALL.into_iter().map(|mode| {
-                                            segment_button(
-                                                mode_button_id(mode),
-                                                mode.name(),
-                                                self.mode == mode,
-                                                false,
-                                                SegmentEmphasis::Primary,
-                                            )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.mode = mode;
-                                                this.set_status(
-                                                    format!("Mode set to {}", mode.name()),
-                                                    false,
-                                                );
-                                                cx.notify();
-                                            }))
-                                        }),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_secondary)
-                                    .child(if requires_iv {
-                                        "128-bit IV / Counter"
-                                    } else {
-                                        "No IV in ECB"
-                                    }),
-                            ),
-                    )
-                    // Section 2: Key
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .border_t_1()
-                            .border_color(p.border_subtle)
-                            .pt_2p5()
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(section_label("Key", &p))
-                                            .child(
-                                                div()
-                                                    .font_family(mono_font.clone())
-                                                    .text_size(px(12.0))
-                                                    .text_color(p.text_secondary)
-                                                    .child(key_len_text),
-                                            ),
-                                    )
-                                    .child(
-                                        segmented_track(&p)
-                                            .child(
-                                                segment_button(
-                                                    "key-fmt-utf8",
-                                                    KeyFormat::Utf8.label(),
-                                                    self.key_format == KeyFormat::Utf8,
-                                                    false,
-                                                    SegmentEmphasis::Secondary,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.key_format = KeyFormat::Utf8;
-                                                    this.set_status(
-                                                        "Key format set to UTF-8 (16 B)",
-                                                        false,
-                                                    );
-                                                    cx.notify();
-                                                })),
-                                            )
-                                            .child(
-                                                segment_button(
-                                                    "key-fmt-hex",
-                                                    KeyFormat::Hex.label(),
-                                                    self.key_format == KeyFormat::Hex,
-                                                    false,
-                                                    SegmentEmphasis::Secondary,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.key_format = KeyFormat::Hex;
-                                                    this.set_status(
-                                                        "Key format set to Hex (32 chars)",
-                                                        false,
-                                                    );
-                                                    cx.notify();
-                                                })),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        Input::new(&self.key_input)
-                                            .id("key-input")
-                                            .aria_label("AES-128 Key")
-                                            .flex_1(),
-                                    )
-                                    .child(
-                                        Button::new("btn-gen-key")
-                                            .small()
-                                            .outline()
-                                            .label("Random")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.key_format = KeyFormat::Hex;
-                                                let hex = generate_random_hex_16();
-                                                this.key_input.update(cx, |state, cx| {
-                                                    state.set_value(hex, window, cx)
-                                                });
-                                                this.set_status(
-                                                    "Generated random 128-bit key (Hex)",
-                                                    false,
-                                                );
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
-                    )
-                    // Section 3: IV / Counter
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .border_t_1()
-                            .border_color(p.border_subtle)
-                            .pt_2p5()
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(section_label("IV / Counter", &p))
-                                            .child(
-                                                div()
-                                                    .font_family(mono_font)
-                                                    .text_size(px(12.0))
-                                                    .text_color(if requires_iv {
-                                                        p.text_secondary
-                                                    } else {
-                                                        p.text_dim
-                                                    })
-                                                    .child(iv_len_text),
-                                            ),
-                                    )
-                                    .child(
-                                        segmented_track(&p)
-                                            .child(
-                                                segment_button(
-                                                    "iv-fmt-hex",
-                                                    KeyFormat::Hex.label(),
-                                                    self.iv_format == KeyFormat::Hex,
-                                                    !requires_iv,
-                                                    SegmentEmphasis::Secondary,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.iv_format = KeyFormat::Hex;
-                                                    this.set_status(
-                                                        "IV format set to Hex (32 chars)",
-                                                        false,
-                                                    );
-                                                    cx.notify();
-                                                })),
-                                            )
-                                            .child(
-                                                segment_button(
-                                                    "iv-fmt-utf8",
-                                                    KeyFormat::Utf8.label(),
-                                                    self.iv_format == KeyFormat::Utf8,
-                                                    !requires_iv,
-                                                    SegmentEmphasis::Secondary,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.iv_format = KeyFormat::Utf8;
-                                                    this.set_status(
-                                                        "IV format set to UTF-8 (16 B)",
-                                                        false,
-                                                    );
-                                                    cx.notify();
-                                                })),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        Input::new(&self.iv_input)
-                                            .id("iv-input")
-                                            .aria_label("Initialization Vector")
-                                            .disabled(!requires_iv)
-                                            .flex_1(),
-                                    )
-                                    .child(
-                                        Button::new("btn-gen-iv")
-                                            .small()
-                                            .outline()
-                                            .label("Random")
-                                            .disabled(!requires_iv)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.iv_format = KeyFormat::Hex;
-                                                let hex = generate_random_hex_16();
-                                                this.iv_input.update(cx, |state, cx| {
-                                                    state.set_value(hex, window, cx)
-                                                });
-                                                this.set_status(
-                                                    "Generated random 128-bit IV (Hex)",
-                                                    false,
-                                                );
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
-                    ),
-            );
-        }
-
-        root
-            // Active Workspace (Text, File, or Trace)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(workspace_content),
-            )
-            // Status Bar
+        h_flex()
+            .h(px(32.0))
+            .flex_shrink_0()
+            .w_full()
+            .px_4()
+            .border_t_1()
+            .border_color(status_border)
+            .bg(status_bg)
+            .justify_between()
+            .items_center()
+            .gap_3()
             .child(
                 div()
                     .id("status-message")
                     .role(Role::Status)
                     .test_support()
                     .aria_label(self.status_message.clone())
-                    .w_full()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(8.0))
-                    .bg(status_bg)
-                    .border_1()
-                    .border_color(status_border)
                     .text_size(px(12.0))
                     .text_color(status_text_color)
                     .child(self.status_message.clone()),
             )
+            .child(
+                div()
+                    .font_family(mono_font)
+                    .text_size(px(11.0))
+                    .text_color(p.text_dim)
+                    .child(summary),
+            )
+    }
+}
+
+impl Render for RaesApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = DarkPalette::new();
+
+        let workspace_content = match self.active_tab {
+            WorkspaceTab::Text => self.render_text_workspace(&p, cx).into_any_element(),
+            WorkspaceTab::File => self.render_file_workspace(&p, cx).into_any_element(),
+            WorkspaceTab::Trace => self.render_trace_workspace(cx).into_any_element(),
+        };
+
+        v_flex()
+            .size_full()
+            .bg(p.canvas)
+            .text_color(p.text_primary)
+            // Main Split Row
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.render_sidebar(&p, cx))
+                    .child(
+                        div()
+                            .id("workbench-main")
+                            .test_support()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .h_full()
+                            .bg(p.canvas)
+                            .child(self.render_toolbar(&p, cx))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .child(workspace_content),
+                            ),
+                    ),
+            )
+            // Slim IDE-Style Bottom Status Bar
+            .child(self.render_status_bar(&p, cx))
     }
 }
