@@ -16,11 +16,12 @@ A pure-Rust AES-128 encryption and decryption desktop application built with [`g
   - Switch between **Text**, **File**, and **Trace** tabs while keeping Cipher Mode, Key, and IV/Counter configuration synchronized.
   - **Disk File Encryption & Decryption**: Encrypt and decrypt arbitrary binary files up to **128 MiB** directly from disk using native **Browse...** and **Save As...** file picker dialogs or editable path inputs.
   - **Smart Output Paths & Safety**: Leaving the output path blank auto-suggests `.enc` on encryption and strips `.enc` (or appends `.dec`) on decryption. Input files are never overwritten in place, and writes are performed atomically via a temporary file.
-- **Step-by-Step Trace**:
+- **Step-by-Step Trace Explorer**:
   - Automatically captures the AES-128 block-0 trace from both **Text** and **File** Encrypt/Decrypt operations across all 6 cipher modes.
-  - Defaults to the summary view (**Initial / R1 / Final**): **Initial Round**, complete **Round 1** (`SubBytes`, `ShiftRows`, `MixColumns`, `AddRoundKey` or their inverse equivalents), and **Final Round** with 4x4 column-major hexadecimal state matrices.
-  - Toggle **All 10 Rounds** to inspect every round (`0..=10`) and all 11 round keys (`K0..=K10`), or click **Copy Trace** to copy the monospace report to the clipboard.
-- **Interactive Desktop UI**: Encrypt, Decrypt, Use Output as Input (swap), Copy Output / Copy Trace to clipboard, Clear / Clear Paths, and an accessible live status bar.
+  - Visualizes the **Block-0 data flow** strip (`Source block` → optional `IV / Counter` → `AES input` → `AES output` → `Mode output`) alongside **4x4 column-major byte matrices** with emerald highlights for bytes that changed from the previous step.
+  - Defaults to the summary view (**Initial / R1 / Final**): **Initial Round**, complete **Round 1** (`SubBytes`, `ShiftRows`, `MixColumns`, `AddRoundKey` or their inverse equivalents), and **Final Round**.
+  - Switch to **All 10 Rounds** (`0..=10`), toggle the expandable **Round Keys** schedule (`K0..=K10`), or click **Copy Trace** to copy the formatted monospace report to the clipboard.
+- **Obsidian-Ink Dark Desktop UI**: Built on a dark Obsidian-Ink palette (`#0D1117` canvas, `#131922` surfaces, `#10B981` emerald primary accents) with connected segmented controls, monospace hex editors/indicators, Encrypt, Decrypt, Use Output as Input (swap), Copy Output, Clear / Clear Paths, and an accessible live status bar.
 
 ## Commands
 
