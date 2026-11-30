@@ -3,6 +3,8 @@
 pub mod app;
 pub mod controller;
 pub mod file_crypto;
+pub mod theme;
+pub mod trace_view;
 
 pub use app::RaesApp;
 pub use controller::{
