@@ -39,14 +39,17 @@ impl Drop for TempDirGuard {
 }
 
 fn open_test_app(cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        raes_128::apply_dark_theme(cx);
+    });
 
     let (handle, _) = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
-                    size: size(px(960.), px(900.)),
+                    size: size(px(1080.), px(840.)),
                 })),
                 ..Default::default()
             },
@@ -463,4 +466,54 @@ fn rejects_unaligned_plaintext_in_none_padding_mode_and_disables_padding_for_ctr
         );
     })
     .expect("run none padding error and ctr disable ui test");
+}
+
+#[gpui_kit::test]
+fn renders_dark_theme_and_visual_trace_explorer(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    let is_dark = cx.update(|cx| gpui_kit::component::Theme::global(cx).is_dark());
+    assert!(is_dark, "expected dark theme to be active");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("tab-trace", cx);
+        assert!(window.find("trace-empty").visible());
+
+        window.click("tab-text", cx);
+        window.click("preset-fips197-app-b", cx);
+        window.click("btn-encrypt", cx);
+        window.click("tab-trace", cx);
+
+        assert!(window.find("trace-flow").visible());
+        assert!(window.find("trace-round-0").visible());
+        assert!(window.find("trace-round-1").visible());
+
+        let viewport_top = window.find("trace-output").bounds().origin.y;
+        let round_10_top = window.find("trace-round-10").bounds().origin.y;
+        window.scroll(
+            "trace-output",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), viewport_top - round_10_top)),
+            cx,
+        );
+        assert!(window.find("trace-round-10").visible());
+
+        window.scroll(
+            "trace-output",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(2000.))),
+            cx,
+        );
+        window.click("trace-toggle-keys", cx);
+        assert!(window.find("trace-round-keys").visible());
+
+        window.click("trace-mode-all", cx);
+        let viewport_top = window.find("trace-output").bounds().origin.y;
+        let round_5_top = window.find("trace-round-5").bounds().origin.y;
+        window.scroll(
+            "trace-output",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), viewport_top - round_5_top)),
+            cx,
+        );
+        assert!(window.find("trace-round-5").visible());
+    })
+    .expect("run dark theme and visual trace explorer ui test");
 }
