@@ -39,13 +39,13 @@ All foreground/background pairs used for readable text are verified to meet or e
 | `text_primary` | `#EDF2F7` | 16.80:1 (`canvas`), 15.67:1 (`surface`), 14.21:1 (`surface_elevated`), 17.17:1 (`surface_recessed`) | Headings, active labels, hex payloads, and state matrix bytes |
 | `text_secondary` | `#9AA6BA` | 7.69:1 (`canvas`), 7.18:1 (`surface`), 6.51:1 (`surface_elevated`), 7.86:1 (`surface_recessed`) | Subtitles, step captions, unchanged state bytes, and metadata |
 | `text_dim` | `#8594A8` | 6.13:1 (`canvas`), 5.71:1 (`surface`), 5.18:1 (`surface_elevated`), 6.26:1 (`surface_recessed`), 5.39:1 (`danger_tint`/`canvas`) | Quiet helper labels, trace flow arrows, `0/16 Δ` counters, and status summary |
-| `emerald` | `#10B981` | Accent fill | Primary action CTA fill, focus ring, caret, and active nav marker |
+| `emerald` | `#10B981` | Accent fill | Reserved for primary execution CTAs, focus ring, caret, active nav marker, and transient busy state (never configuration toggles or decorative stripes) |
 | `emerald_hover` | `#22C990` | Accent hover | Hover state for primary execution buttons |
 | `emerald_active` | `#0C9B6B` | Accent active | Pressed state for primary execution buttons |
 | `emerald_ink` | `#06241B` | 6.49:1 (`emerald`), 7.70:1 (`emerald_hover`), 4.64:1 (`emerald_active`) | Foreground text on solid emerald primary buttons |
-| `emerald_tint` | `#10B98128` | Composite tint | Background fill for changed state cells and Mode output pill |
-| `emerald_border` | `#10B98166` | Composite border | Border around changed matrix cells and Mode output pill |
-| `emerald_text` | `#6EE7B7` | 9.01:1 (`emerald_tint`/`surface`), 8.09:1 (`emerald_tint`/`surface_elevated`) | Changed byte values, non-zero diff counters, and Mode output label |
+| `emerald_tint` | `#10B98128` | Composite tint | Background fill for changed state cells, Final Round (`R10`) badge, and Mode output pill |
+| `emerald_border` | `#10B98166` | Composite border | Border around changed matrix cells, Final Round (`R10`) badge, and Mode output pill |
+| `emerald_text` | `#6EE7B7` | 9.01:1 (`emerald_tint`/`surface`), 8.09:1 (`emerald_tint`/`surface_elevated`) | Changed byte values, non-zero diff counters, Final Round (`R10`) badge, and Mode output label |
 | `amber_tint` | `#F59E0B22` | Composite tint | Background fill for XOR round key blocks and keystream pills |
 | `amber_border` | `#F59E0B55` | Composite border | Border around XOR round key blocks and keystream pills |
 | `amber_text` | `#FCD34D` | 9.76:1 (`amber_tint`/`surface`), 8.77:1 (`amber_tint`/`surface_elevated`), 13.41:1 (`surface_recessed`) | Round key indices (`K0`-`K10`), `⊕ Round key` headers, and key hex |
@@ -61,7 +61,7 @@ All foreground/background pairs used for readable text are verified to meet or e
 RAES-128 pairs two font families provided by `gpui-kit`:
 
 1. **System Sans-Serif (`ui` chrome):** Used for workspace titles, navigation labels, cipher mode selectors, step captions, and status notifications. It keeps navigation and explanatory prose compact and native to the host OS.
-2. **Monospace (`cx.theme().mono_font_family`):** Used for 128-bit keys, 128-bit IVs, plaintext/ciphertext hex streams, 4x4 AES state matrices, grouped round keys (`K0`-`K10`), and byte-change counters (`16/16 Δ`). Fixed character advance guarantees that every 2-digit hex byte aligns vertically across rows, columns, and round-to-round comparisons.
+2. **Monospace (`cx.theme().mono_font_family`):** Used for 128-bit keys, 128-bit IVs, plaintext/ciphertext hex streams, 4x4 AES state matrices, grouped round keys (`K0`-`K10`), byte-change counters (`16/16 Δ`), round-index badges (`R0`-`R10`), and status-bar cipher summaries. Fixed character advance guarantees that every 2-digit hex byte aligns vertically across rows, columns, and round-to-round comparisons. All monospace hex, counter, and status-summary readouts enforce a minimum `12px` size floor so dense byte strings remain legible without squinting.
 
 ---
 

@@ -778,3 +778,30 @@ fn sidebar_collapse_toggle_and_narrow_file_stacking(cx: &mut TestAppContext) {
     })
     .expect("run sidebar collapse and narrow file stacking ui test");
 }
+
+#[gpui_kit::test]
+fn preset_buttons_render_clean_labels_with_mode(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, _| {
+        let expected = [
+            ("preset-fips197-app-b", "FIPS 197 App. B (ECB)"),
+            ("preset-fips197-app-c1", "FIPS 197 App. C.1 (ECB)"),
+            ("preset-nist-cbc-f21", "NIST CBC F.2.1 (CBC)"),
+        ];
+
+        for (id, expected_label) in expected {
+            let btn = window.find(id);
+            assert!(btn.visible(), "expected preset button {id} to be visible");
+            let label = btn
+                .label()
+                .expect("preset button should expose its label");
+            assert!(
+                !label.contains("› "),
+                "preset button {id} should not contain decorative prefix: {label:?}"
+            );
+            assert_eq!(label, expected_label);
+        }
+    })
+    .expect("verify preset button labels");
+}

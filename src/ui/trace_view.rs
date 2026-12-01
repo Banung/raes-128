@@ -399,7 +399,7 @@ fn render_round_keys_card(
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .text_color(p.text_secondary)
                                 .child(if show_all_rounds {
                                     "K0..=K10"
@@ -421,17 +421,42 @@ fn render_round_card(
     p: &DarkPalette,
     mono_font: SharedString,
 ) -> AnyElement {
+    let (badge_bg, badge_border, badge_text) = if round.round_index == 10 {
+        (p.emerald_tint, p.emerald_border, p.emerald_text)
+    } else {
+        (p.surface_recessed, p.border_subtle, p.text_secondary)
+    };
+
+    let round_badge = div()
+        .px_1p5()
+        .py_0p5()
+        .rounded(px(4.0))
+        .bg(badge_bg)
+        .border_1()
+        .border_color(badge_border)
+        .font_family(mono_font.clone())
+        .text_size(px(12.0))
+        .font_semibold()
+        .text_color(badge_text)
+        .child(format!("R{}", round.round_index));
+
     let mut header_top = h_flex()
         .justify_between()
         .items_center()
         .gap_2()
         .w_full()
         .child(
-            div()
-                .text_size(px(13.0))
-                .font_semibold()
-                .text_color(p.text_primary)
-                .child(round.title.clone()),
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(round_badge)
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_semibold()
+                        .text_color(p.text_primary)
+                        .child(round.title.clone()),
+                ),
         );
 
     if show_legend {
@@ -493,19 +518,11 @@ fn render_round_card(
         .rounded(px(8.0))
         .p_3()
         .child(
-            h_flex()
-                .items_stretch()
-                .gap_3()
+            v_flex()
                 .w_full()
-                .child(div().w(px(3.0)).rounded(px(2.0)).bg(p.emerald))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2p5()
-                        .child(header)
-                        .child(steps_row),
-                ),
+                .gap_2p5()
+                .child(header)
+                .child(steps_row),
         )
         .into_any_element()
 }
@@ -578,7 +595,7 @@ fn render_step_block(
         step_header_top = step_header_top.child(
             div()
                 .font_family(mono_font.clone())
-                .text_size(px(11.0))
+                .text_size(px(12.0))
                 .text_color(count_color)
                 .child(format!("{changed_count}/16 Δ")),
         );
@@ -608,7 +625,7 @@ fn render_step_block(
         .child(
             v_flex()
                 .font_family(mono_font.clone())
-                .text_size(px(11.0))
+                .text_size(px(12.0))
                 .text_color(p.text_secondary)
                 .child(flat_hex[0..16].to_string())
                 .child(flat_hex[16..32].to_string()),
@@ -635,7 +652,7 @@ fn render_step_block(
                 .child(
                     v_flex()
                         .font_family(mono_font)
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(p.amber_text)
                         .child(grouped[0..17].to_string())
                         .child(grouped[18..35].to_string()),

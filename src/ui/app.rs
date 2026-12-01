@@ -533,12 +533,6 @@ fn format_length_indicator(text: &str, format: KeyFormat) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SegmentEmphasis {
-    Primary,
-    Secondary,
-}
-
 fn segmented_track(p: &DarkPalette) -> Div {
     h_flex()
         .gap_0p5()
@@ -554,13 +548,12 @@ fn segment_button(
     label: impl Into<SharedString>,
     active: bool,
     disabled: bool,
-    emphasis: SegmentEmphasis,
 ) -> Button {
     let btn = Button::new(id).small().label(label).disabled(disabled);
-    match (active, emphasis) {
-        (true, SegmentEmphasis::Primary) => btn.primary(),
-        (true, SegmentEmphasis::Secondary) => btn.secondary(),
-        (false, _) => btn.ghost(),
+    if active {
+        btn.secondary()
+    } else {
+        btn.ghost()
     }
 }
 
@@ -623,7 +616,6 @@ impl RaesApp {
                 mode.name(),
                 self.mode == mode,
                 false,
-                SegmentEmphasis::Primary,
             )
             .flex_1()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -801,7 +793,6 @@ impl RaesApp {
                                                                     self.key_format
                                                                         == KeyFormat::Utf8,
                                                                     false,
-                                                                    SegmentEmphasis::Secondary,
                                                                 )
                                                                 .on_click(cx.listener(
                                                                     |this, _, _, cx| {
@@ -822,7 +813,6 @@ impl RaesApp {
                                                                     self.key_format
                                                                         == KeyFormat::Hex,
                                                                     false,
-                                                                    SegmentEmphasis::Secondary,
                                                                 )
                                                                 .on_click(cx.listener(
                                                                     |this, _, _, cx| {
@@ -878,7 +868,7 @@ impl RaesApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(12.0))
                                                     .font_family(mono_font.clone())
                                                     .text_color(p.text_secondary)
                                                     .child(key_len_text),
@@ -903,7 +893,6 @@ impl RaesApp {
                                                                     self.iv_format
                                                                         == KeyFormat::Hex,
                                                                     !requires_iv,
-                                                                    SegmentEmphasis::Secondary,
                                                                 )
                                                                 .on_click(cx.listener(
                                                                     |this, _, _, cx| {
@@ -924,7 +913,6 @@ impl RaesApp {
                                                                     self.iv_format
                                                                         == KeyFormat::Utf8,
                                                                     !requires_iv,
-                                                                    SegmentEmphasis::Secondary,
                                                                 )
                                                                 .on_click(cx.listener(
                                                                     |this, _, _, cx| {
@@ -981,7 +969,7 @@ impl RaesApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(12.0))
                                                     .font_family(mono_font)
                                                     .text_color(if requires_iv {
                                                         p.text_secondary
@@ -1021,7 +1009,6 @@ impl RaesApp {
                                                             PaddingMode::Pkcs7.label(),
                                                             self.padding_mode == PaddingMode::Pkcs7,
                                                             !uses_padding,
-                                                            SegmentEmphasis::Secondary,
                                                         )
                                                         .flex_1()
                                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1039,7 +1026,6 @@ impl RaesApp {
                                                             PaddingMode::None.label(),
                                                             self.padding_mode == PaddingMode::None,
                                                             !uses_padding,
-                                                            SegmentEmphasis::Secondary,
                                                         )
                                                         .flex_1()
                                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1071,7 +1057,7 @@ impl RaesApp {
                                         .small()
                                         .outline()
                                         .w_full()
-                                        .label(format!("› {}", preset.label))
+                                        .label(format!("{} ({})", preset.label, preset.mode.name()))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.apply_test_vector_preset(preset, window, cx);
                                         }))
@@ -1264,7 +1250,6 @@ impl RaesApp {
                                     "Initial / R1 / Final",
                                     !self.trace_show_all_rounds,
                                     false,
-                                    SegmentEmphasis::Primary,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.trace_show_all_rounds = false;
@@ -1281,7 +1266,6 @@ impl RaesApp {
                                     "All 10 Rounds",
                                     self.trace_show_all_rounds,
                                     false,
-                                    SegmentEmphasis::Primary,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.trace_show_all_rounds = true;
@@ -1413,7 +1397,6 @@ impl RaesApp {
                                             PlaintextFormat::Utf8.label(),
                                             self.plaintext_format == PlaintextFormat::Utf8,
                                             false,
-                                            SegmentEmphasis::Secondary,
                                         )
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.plaintext_format = PlaintextFormat::Utf8;
@@ -1427,7 +1410,6 @@ impl RaesApp {
                                             PlaintextFormat::Hex.label(),
                                             self.plaintext_format == PlaintextFormat::Hex,
                                             false,
-                                            SegmentEmphasis::Secondary,
                                         )
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.plaintext_format = PlaintextFormat::Hex;
@@ -1487,7 +1469,6 @@ impl RaesApp {
                                                     CiphertextFormat::Hex.label(),
                                                     self.ciphertext_format == CiphertextFormat::Hex,
                                                     false,
-                                                    SegmentEmphasis::Secondary,
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.ciphertext_format = CiphertextFormat::Hex;
@@ -1505,7 +1486,6 @@ impl RaesApp {
                                                     self.ciphertext_format
                                                         == CiphertextFormat::Base64,
                                                     false,
-                                                    SegmentEmphasis::Secondary,
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.ciphertext_format =
@@ -1634,13 +1614,13 @@ impl RaesApp {
             .child(
                 div()
                     .text_size(px(18.0))
-                    .text_color(p.emerald)
+                    .text_color(p.text_secondary)
                     .child(if stacked { "↓" } else { "→" }),
             )
             .child(
                 div()
                     .font_family(mono_font)
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(p.text_secondary)
                     .child(format!("AES-128-{}", self.mode.name())),
             );
@@ -1855,7 +1835,7 @@ impl RaesApp {
             .child(
                 div()
                     .font_family(mono_font)
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(p.text_dim)
                     .child(summary),
             )
