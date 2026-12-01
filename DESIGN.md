@@ -16,17 +16,28 @@
 
 Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 
-RAES-128 uses a calm, high-clarity dark engineering workbench aesthetic ("Obsidian-Ink" palette):
+RAES-128 uses a calm, high-clarity engineering workbench aesthetic across two WCAG AA verified themes (**Obsidian-Ink Dark** as default, and **Paper-Ink Light** for daylight use and white-background technical report screenshots):
 
-- **ENERGY 1 (Restrained):** Deep slate-obsidian surfaces carry all structural chrome. Color is strictly functional: emerald signals primary execution and modified state bytes, amber identifies XOR key-schedule material, and coral-red is reserved for validation and I/O errors.
+- **ENERGY 1 (Restrained):** Neutral slate surfaces carry all structural chrome. Color is strictly functional: emerald signals primary execution and modified state bytes, amber identifies XOR key-schedule material, and crimson/coral-red is reserved for validation and I/O errors.
 - **RHYTHM 2 (Structured Density):** Generous 16px-20px spacing separates workspace panes, while tight 4px-6px grids pack 4x4 hex matrices, grouped round keys, and parameter controls into scannable engineering blocks without decorative clutter.
 - **MOTION 1 (Functional Feedback):** State transitions rely on crisp hover/active token shifts, deterministic tab switches, and instant matrix diff highlights rather than decorative animations.
 
 ---
 
-## Obsidian-Ink Palette (`src/ui/theme.rs`)
+## Cryptographic Identity Motifs
 
-All foreground/background pairs used for readable text are verified to meet or exceed WCAG AA (>= 4.5:1) using exact sRGB relative luminance and alpha-composited tint backgrounds.
+To anchor the interface in AES-128 without decorative clutter, the workbench design specifies two domain-specific structural motifs:
+
+1. **4x4 AES State-Matrix Brand Mark:** A geometric 4x4 grid mark positioned in the sidebar header alongside `RAES-128` (`FIPS 197`), visually echoing the 16-byte state array transformed across Rounds 0 through 10.
+2. **Live 16-Byte Block and Padding Meter:** A compact 16-cell block occupancy indicator tied to the input payload, distinguishing active data bytes (`emerald_tint` / `emerald_border`) from PKCS#7 padding bytes (`amber_tint` / `amber_border`) and displaying block alignment boundaries (`16B` blocks) at a glance.
+
+---
+
+## Color Palettes (`src/ui/theme.rs`)
+
+`WorkbenchPalette` (with `DarkPalette` preserved as a type alias) provides both themes via `WorkbenchPalette::dark()`, `WorkbenchPalette::light()`, and `WorkbenchPalette::for_theme(is_dark)`. All active foreground/background pairs are verified by unit tests in `src/ui/theme.rs` to meet or exceed WCAG AA (>= 4.5:1) using exact sRGB relative luminance and alpha-composited tint backgrounds.
+
+### Obsidian-Ink (Dark, Default)
 
 | Token | Hex / RGBA | WCAG AA Contrast Ratio | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -51,8 +62,52 @@ All foreground/background pairs used for readable text are verified to meet or e
 | `amber_text` | `#FCD34D` | 9.76:1 (`amber_tint`/`surface`), 8.77:1 (`amber_tint`/`surface_elevated`), 13.41:1 (`surface_recessed`) | Round key indices (`K0`-`K10`), `⊕ Round key` headers, and key hex |
 | `danger` | `#F87171` | 6.02:1 (`danger_tint`/`canvas`), 6.84:1 (`canvas` on `danger`) | Error status text, error status border, and theme danger foreground |
 | `danger_tint` | `#EF444424` | Composite tint | Status bar background when reporting validation or file errors |
+| `button_hover` | `#232D3D` | Interactive hover | Secondary button hover background (`text_primary` contrast verified >= 4.5:1) |
+| `selection` | `#10B98140` | Interactive highlight | Text selection highlight fill |
 
-`apply_dark_theme` also derives two interaction tokens for `gpui-kit`: `selection` (`#10B98140`) for text selection highlights and `button_hover` (`#232D3D`) for secondary button hover feedback.
+### Paper-Ink (Light, Toggleable)
+
+Designed for bright daylight environments and white-background technical report screenshots. All active text/background pairs achieve >= 5.2:1 contrast:
+
+| Token | Hex / RGBA | WCAG AA Contrast Ratio | Purpose |
+| :--- | :--- | :--- | :--- |
+| `canvas` | `#F8FAFC` | Base background | Main application window and workspace backdrop |
+| `surface` | `#FFFFFF` | Base surface | Top toolbar, pane headers, trace cards, and status bar |
+| `surface_elevated` | `#F1F5F9` | Base surface | Interactive controls, buttons, and step-by-step matrix blocks |
+| `surface_recessed` | `#EDF2F7` | Base surface | Left inspector sidebar, matrix cells, and recessed inputs |
+| `border` | `#CBD5E1` | Structural | Primary panel dividers, card outlines, and input borders |
+| `border_subtle` | `#E2E8F0` | Structural | Internal header dividers and nested matrix cell borders |
+| `text_primary` | `#0F172A` | 17.06:1 (`canvas`), 17.85:1 (`surface`), 16.30:1 (`surface_elevated`), 15.85:1 (`surface_recessed`) | Headings, active labels, hex payloads, and state matrix bytes |
+| `text_secondary` | `#475569` | 7.24:1 (`canvas`), 7.58:1 (`surface`), 6.92:1 (`surface_elevated`), 6.73:1 (`surface_recessed`) | Subtitles, step captions, unchanged state bytes, and metadata |
+| `text_dim` | `#526075` | 6.10:1 (`canvas`), 6.39:1 (`surface`), 5.83:1 (`surface_elevated`), 5.67:1 (`surface_recessed`), 5.22:1 (`danger_tint`/`canvas`) | Quiet helper labels, trace flow arrows, `0/16 Δ` counters, and status summary |
+| `emerald` | `#047857` | Accent fill | Primary execution CTAs, focus ring, caret, and active nav marker |
+| `emerald_hover` | `#065F46` | Accent hover | Hover state for primary execution buttons |
+| `emerald_active` | `#064E3B` | Accent active | Pressed state for primary execution buttons |
+| `emerald_ink` | `#FFFFFF` | 5.48:1 (`emerald`), 7.68:1 (`emerald_hover`), 9.72:1 (`emerald_active`) | Foreground text on solid emerald primary buttons |
+| `emerald_tint` | `#0596691F` | Composite tint | Background fill for changed state cells, Final Round (`R10`) badge, and Mode output pill |
+| `emerald_border` | `#05966955` | Composite border | Border around changed matrix cells, Final Round (`R10`) badge, and Mode output pill |
+| `emerald_text` | `#065F46` | 6.64:1 (`emerald_tint`/`surface`), 6.10:1 (`emerald_tint`/`surface_elevated`) | Changed byte values, non-zero diff counters, Final Round (`R10`) badge, and Mode output label |
+| `amber_tint` | `#D977061F` | Composite tint | Background fill for XOR round key blocks and keystream pills |
+| `amber_border` | `#D9770655` | Composite border | Border around XOR round key blocks and keystream pills |
+| `amber_text` | `#92400E` | 6.23:1 (`amber_tint`/`surface`), 5.72:1 (`amber_tint`/`surface_elevated`), 6.29:1 (`surface_recessed`) | Round key indices (`K0`-`K10`), `⊕ Round key` headers, and key hex |
+| `danger` | `#B91C1C` | 5.29:1 (`danger_tint`/`canvas`), 6.18:1 (`canvas` on `danger`) | Error status text, error status border, and theme danger foreground |
+| `danger_tint` | `#DC26261A` | Composite tint | Status bar background when reporting validation or file errors |
+| `button_hover` | `#E2E8F0` | Interactive hover | Secondary button hover background (`text_primary` contrast verified >= 4.5:1) |
+| `selection` | `#04785730` | Interactive highlight | Text selection highlight fill |
+
+`apply_theme(mode, cx)` drives both themes uniformly (`apply_dark_theme` and `apply_light_theme` delegate to it), mapping all `WorkbenchPalette` surface, semantic, `button_hover`, and `selection` tokens into `gpui-kit`.
+
+---
+
+## Border Radius Scale (`src/ui/theme.rs`)
+
+RAES-128 standardizes corner radii across three tokenized constants rather than ad-hoc pixel literals:
+
+| Token | Value | Usage |
+| :--- | :--- | :--- |
+| `RADIUS_SM` | `4.0` (`4px`) | Compact badges, status pills, byte-diff chips, and 4x4 matrix cells |
+| `RADIUS_MD` | `6.0` (`6px`) | Interactive buttons, text/hex inputs, segmented tracks, and nav items |
+| `RADIUS_LG` | `8.0` (`8px`) | Workspace cards, trace step containers, and key-schedule panels |
 
 ---
 
@@ -79,9 +134,9 @@ The desktop shell is organized as a focused split-pane workbench (`1200x820` def
 
 ---
 
-## Dark-Only Workbench Rationale
+## Dual-Theme Workbench Rationale
 
-RAES-128 intentionally ships with the dark Obsidian-Ink theme as its single default appearance:
+RAES-128 defaults to **Obsidian-Ink (Dark)** and supports toggling to **Paper-Ink (Light)**:
 
-- **Reduced eye strain during hex inspection:** Cryptographic verification requires scanning dense grids of hexadecimal bytes, 32-character keys, and multi-round state matrices over extended sessions. A low-glare `#0D1117` canvas lowers background luminance while keeping `#EDF2F7` byte glyphs crisp.
-- **High-precision semantic highlighting:** Subtle translucent fills (`emerald_tint` at ~16% alpha and `amber_tint` at ~13% alpha) remain clearly separable from neutral dark cells without washing out text contrast (`emerald_text` achieves 8.09:1-9.01:1 and `amber_text` achieves 8.77:1-9.76:1), allowing changed bytes and XOR round keys to pop immediately without visual noise.
+- **Reduced eye strain during hex inspection (Obsidian-Ink Dark):** Cryptographic verification requires scanning dense grids of hexadecimal bytes, 32-character keys, and multi-round state matrices over extended sessions. A low-glare `#0D1117` canvas lowers background luminance while keeping `#EDF2F7` byte glyphs crisp, and subtle translucent fills (`emerald_tint` at ~16% alpha, `amber_tint` at ~13% alpha) keep `emerald_text` at 8.09:1-9.01:1 and `amber_text` at 8.77:1-9.76:1.
+- **Daylight clarity and white-paper documentation (Paper-Ink Light):** Toggleable light mode provides a `#F8FAFC` / `#FFFFFF` paper surface with `#0F172A` ink and deepened emerald/amber semantic tokens (`>= 5.2:1` contrast across all pairs), ensuring crisp readability under bright ambient lighting and clean integration in white-background technical reports.
