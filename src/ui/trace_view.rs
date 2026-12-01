@@ -7,7 +7,7 @@ use gpui_kit::{
 use gpui_kit::component::{StyledExt, h_flex, v_flex};
 
 use crate::aes::{BLOCK_SIZE, FirstBlockModeTrace, RoundTrace, TraceDirection, TraceStep, hex_encode};
-use crate::ui::theme::DarkPalette;
+use crate::ui::theme::{RADIUS_LG, RADIUS_MD, RADIUS_SM, WorkbenchPalette};
 
 /// Compares `curr` against `prev` and marks each byte position `0..16` that changed.
 /// When `prev` is `None` (initial input state), all entries are `false`.
@@ -79,9 +79,8 @@ pub fn render_visual_trace(
     show_round_keys: bool,
     mono_font: SharedString,
     empty_actions: Vec<AnyElement>,
+    p: &WorkbenchPalette,
 ) -> AnyElement {
-    let p = DarkPalette::new();
-
     let Some(trace) = trace else {
         let mut empty_body = v_flex()
             .w_full()
@@ -115,7 +114,7 @@ pub fn render_visual_trace(
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
-            .rounded(px(8.0))
+            .rounded(px(RADIUS_LG))
             .p_6()
             .child(empty_body)
             .into_any_element();
@@ -124,13 +123,13 @@ pub fn render_visual_trace(
     let mut root = v_flex()
         .gap_4()
         .w_full()
-        .child(render_flow_strip(trace, &p, mono_font.clone()));
+        .child(render_flow_strip(trace, p, mono_font.clone()));
 
     if show_round_keys {
         root = root.child(render_round_keys_card(
             trace,
             show_all_rounds,
-            &p,
+            p,
             mono_font.clone(),
         ));
     }
@@ -158,7 +157,7 @@ pub fn render_visual_trace(
             round,
             &mut prev_state,
             show_legend,
-            &p,
+            p,
             mono_font.clone(),
         ));
     }
@@ -168,7 +167,7 @@ pub fn render_visual_trace(
 
 fn render_flow_strip(
     trace: &FirstBlockModeTrace,
-    p: &DarkPalette,
+    p: &WorkbenchPalette,
     mono_font: SharedString,
 ) -> AnyElement {
     let source_hex = if trace.source_block.is_empty() {
@@ -241,7 +240,7 @@ fn render_flow_strip(
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
-        .rounded(px(8.0))
+        .rounded(px(RADIUS_LG))
         .p_3()
         .child(
             v_flex()
@@ -280,7 +279,7 @@ fn render_flow_box(
     label: &'static str,
     hex_value: String,
     tone: FlowTone,
-    p: &DarkPalette,
+    p: &WorkbenchPalette,
     mono_font: SharedString,
 ) -> AnyElement {
     let (bg, border, label_color, value_color) = match tone {
@@ -303,7 +302,7 @@ fn render_flow_box(
         .gap_0p5()
         .px_2p5()
         .py_1p5()
-        .rounded(px(6.0))
+        .rounded(px(RADIUS_MD))
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -323,7 +322,7 @@ fn render_flow_box(
         .into_any_element()
 }
 
-fn render_arrow(p: &DarkPalette) -> AnyElement {
+fn render_arrow(p: &WorkbenchPalette) -> AnyElement {
     div()
         .text_size(px(13.0))
         .text_color(p.text_dim)
@@ -335,7 +334,7 @@ fn render_arrow(p: &DarkPalette) -> AnyElement {
 fn render_round_keys_card(
     trace: &FirstBlockModeTrace,
     show_all_rounds: bool,
-    p: &DarkPalette,
+    p: &WorkbenchPalette,
     mono_font: SharedString,
 ) -> AnyElement {
     let indices: Vec<usize> = if show_all_rounds {
@@ -351,7 +350,7 @@ fn render_round_keys_card(
             .items_center()
             .px_2p5()
             .py_1()
-            .rounded(px(6.0))
+            .rounded(px(RADIUS_MD))
             .bg(p.surface_recessed)
             .border_1()
             .border_color(p.border_subtle)
@@ -380,7 +379,7 @@ fn render_round_keys_card(
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
-        .rounded(px(8.0))
+        .rounded(px(RADIUS_LG))
         .p_3()
         .child(
             v_flex()
@@ -418,7 +417,7 @@ fn render_round_card(
     round: &RoundTrace,
     prev_state: &mut Option<[u8; BLOCK_SIZE]>,
     show_legend: bool,
-    p: &DarkPalette,
+    p: &WorkbenchPalette,
     mono_font: SharedString,
 ) -> AnyElement {
     let (badge_bg, badge_border, badge_text) = if round.round_index == 10 {
@@ -430,7 +429,7 @@ fn render_round_card(
     let round_badge = div()
         .px_1p5()
         .py_0p5()
-        .rounded(px(4.0))
+        .rounded(px(RADIUS_SM))
         .bg(badge_bg)
         .border_1()
         .border_color(badge_border)
@@ -515,7 +514,7 @@ fn render_round_card(
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
-        .rounded(px(8.0))
+        .rounded(px(RADIUS_LG))
         .p_3()
         .child(
             v_flex()
@@ -531,7 +530,7 @@ fn render_step_block(
     step: &TraceStep,
     mask: &[bool; BLOCK_SIZE],
     has_prev: bool,
-    p: &DarkPalette,
+    p: &WorkbenchPalette,
     mono_font: SharedString,
 ) -> AnyElement {
     let mut matrix = v_flex().gap_1();
@@ -553,7 +552,7 @@ fn render_step_block(
             let mut cell = div()
                 .w(px(34.0))
                 .h(px(26.0))
-                .rounded(px(4.0))
+                .rounded(px(RADIUS_SM))
                 .bg(cell_bg)
                 .border_1()
                 .border_color(cell_border)
@@ -616,7 +615,7 @@ fn render_step_block(
     let mut block = v_flex()
         .gap_1p5()
         .p_2()
-        .rounded(px(6.0))
+        .rounded(px(RADIUS_MD))
         .bg(p.surface_elevated)
         .border_1()
         .border_color(p.border_subtle)
@@ -639,7 +638,7 @@ fn render_step_block(
                 .bg(p.amber_tint)
                 .border_1()
                 .border_color(p.amber_border)
-                .rounded(px(4.0))
+                .rounded(px(RADIUS_SM))
                 .px_2()
                 .py_1()
                 .child(

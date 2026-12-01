@@ -372,9 +372,14 @@ fn shows_step_by_step_trace_after_encrypt_and_toggles_all_rounds(cx: &mut TestAp
         window.input("Hello RAES-128!", cx);
 
         window.click("btn-encrypt", cx);
+        let enc_status = status_text(window);
+        assert!(
+            enc_status.starts_with("Encrypted"),
+            "expected Encrypted status before tab switch, got {enc_status:?}"
+        );
         window.click("tab-trace", cx);
 
-        assert_eq!(status_text(window), "Switched to Step-by-Step Trace view");
+        assert_eq!(status_text(window), enc_status);
 
         let summary_trace = trace_text_value(window);
         assert!(summary_trace.contains("AES-128-CBC"));
@@ -701,7 +706,6 @@ fn actionable_trace_empty_state_buttons_work(cx: &mut TestAppContext) {
 
         window.click("btn-trace-empty-text", cx);
         assert!(window.find("input-text").visible());
-        assert_eq!(status_text(window), "Switched to Text mode");
 
         window.click("tab-trace", cx);
         assert!(window.find("trace-empty").visible());
@@ -804,4 +808,192 @@ fn preset_buttons_render_clean_labels_with_mode(cx: &mut TestAppContext) {
         }
     })
     .expect("verify preset button labels");
+}
+
+#[gpui_kit::test]
+fn theme_toggle_switches_between_dark_and_light_across_tabs(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    assert!(
+        cx.update(|cx| gpui_kit::component::Theme::global(cx).is_dark()),
+        "expected default theme to be dark"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        let toggle = window.find("btn-toggle-theme");
+        assert!(toggle.visible());
+        assert_eq!(toggle.label(), Some("Switch to Light Theme"));
+
+        window.click("btn-toggle-theme", cx);
+        assert_eq!(
+            window.find("btn-toggle-theme").label(),
+            Some("Switch to Dark Theme")
+        );
+    })
+    .expect("toggle to light theme");
+
+    assert!(
+        !cx.update(|cx| gpui_kit::component::Theme::global(cx).is_dark()),
+        "expected theme to switch to light"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("tab-file", cx);
+        assert!(window.find("file-source-card").visible());
+        assert!(window.find("file-destination-card").visible());
+        assert!(window.find("file-info-panel").visible());
+
+        window.click("tab-text", cx);
+        window.click("preset-fips197-app-b", cx);
+        window.click("btn-encrypt", cx);
+
+        window.click("tab-trace", cx);
+        assert!(window.find("trace-flow").visible());
+        assert!(window.find("trace-round-0").visible());
+
+        window.click("btn-toggle-theme", cx);
+        assert_eq!(
+            window.find("btn-toggle-theme").label(),
+            Some("Switch to Light Theme")
+        );
+    })
+    .expect("visit file and trace in light theme and toggle back to dark");
+
+    assert!(
+        cx.update(|cx| gpui_kit::component::Theme::global(cx).is_dark()),
+        "expected theme to switch back to dark"
+    );
+}
+
+#[gpui_kit::test]
+fn brand_mark_and_live_block_meter_reflect_input_and_mode(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        let brand_mark = window.find("app-brand-mark");
+        assert!(brand_mark.visible());
+        assert_eq!(brand_mark.label(), Some("AES-128 4x4 state mark"));
+
+        let meter = window.find("text-block-meter");
+        assert!(meter.visible());
+        assert_eq!(meter.label(), Some("0 B · 0 blocks"));
+
+        window.click("input-text", cx);
+        window.input("Hello RAES-128!", cx);
+        assert_eq!(
+            window.find("text-block-meter").label(),
+            Some("15 B · 1 block (+1 B PKCS#7)")
+        );
+
+        window.click("mode-ctr", cx);
+        assert_eq!(
+            window.find("text-block-meter").label(),
+            Some("15 B · Stream (no pad)")
+        );
+
+        window.click("preset-fips197-app-b", cx);
+        assert_eq!(
+            window.find("text-block-meter").label(),
+            Some("16 B · 1 block (Raw)")
+        );
+    })
+    .expect("verify brand mark and live block meter");
+}
+
+#[gpui_kit::test]
+fn file_info_panel_displays_metadata_and_opens_trace(cx: &mut TestAppContext) {
+    let dir = TempDirGuard::new("file_info_panel");
+    let source_path = dir.path().join("inspect.bin");
+    let enc_path = dir.path().join("inspect.bin.enc");
+    std::fs::write(&source_path, b"0123456789abcdefghijklmn").expect("write temp file");
+
+    let source_str = source_path.to_string_lossy().into_owned();
+    let enc_str = enc_path.to_string_lossy().into_owned();
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("tab-file", cx);
+        assert!(window.find("file-info-panel").visible());
+
+        window.click("key-input", cx);
+        window.input("0123456789abcdef", cx);
+        window.click("iv-input", cx);
+        window.input("000102030405060708090a0b0c0d0e0f", cx);
+
+        window.click("file-input-path", cx);
+        window.input(&source_str, cx);
+        window.click("file-output-path", cx);
+        window.input(&enc_str, cx);
+
+        let info_panel = window.find("file-info-panel");
+        let info_label = info_panel
+            .label()
+            .expect("file-info-panel should expose inspection label");
+        assert!(
+            info_label.contains("24 B") && info_label.contains("2 blocks (+8 B PKCS#7)"),
+            "expected byte count and block layout in file-info-panel, got {info_label:?}"
+        );
+        assert!(window.try_find("btn-file-view-trace").is_none());
+
+        window.click("btn-file-encrypt", cx);
+    })
+    .expect("inspect file and start encryption");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        let info_panel = window.find("file-info-panel");
+        let info_label = info_panel
+            .label()
+            .expect("file-info-panel should expose last run summary");
+        assert!(
+            info_label.contains("Last run: Encrypted 24 B -> 32 B (AES-128-CBC)"),
+            "expected last run summary in file-info-panel, got {info_label:?}"
+        );
+
+        assert!(window.find("btn-file-view-trace").visible());
+        window.click("btn-file-view-trace", cx);
+        assert!(window.find("trace-flow").visible());
+    })
+    .expect("verify file info panel last run and open trace");
+}
+
+#[gpui_kit::test]
+fn random_buttons_use_clear_labels_and_tab_switches_preserve_status(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(
+            window.find("btn-gen-key").label(),
+            Some("Generate random 128-bit key")
+        );
+        assert_eq!(
+            window.find("btn-gen-iv").label(),
+            Some("Generate random 128-bit IV")
+        );
+
+        window.click("key-input", cx);
+        window.input("short", cx);
+        window.click("input-text", cx);
+        window.input("hello", cx);
+        window.click("btn-encrypt", cx);
+
+        let err_status = status_text(window);
+        assert!(
+            err_status.contains("invalid key length"),
+            "expected invalid key length error, got {err_status:?}"
+        );
+
+        window.click("tab-file", cx);
+        assert_eq!(status_text(window), err_status);
+
+        window.click("tab-trace", cx);
+        assert_eq!(status_text(window), err_status);
+
+        window.click("tab-text", cx);
+        assert_eq!(status_text(window), err_status);
+    })
+    .expect("verify random button labels and preserved status across tab switches");
 }
