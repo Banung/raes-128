@@ -5,6 +5,7 @@ use gpui_kit::{
 fn main() {
     gpui_kit::application().with_assets(Assets).run(|cx| {
         gpui_kit::init(cx);
+        raes_128::register_keybindings(cx);
         raes_128::apply_dark_theme(cx);
 
         let options = WindowOptions {

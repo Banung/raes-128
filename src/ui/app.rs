@@ -1,15 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{
-    AppContext, ClipboardItem, Context, Div, ElementId, Entity, IntoElement, ParentElement,
-    PathPromptOptions, Render, Role, SharedString, Styled, TestSupportExt, Window, div,
-    prelude::*, px, relative,
+    App, AppContext, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
+    IntoElement, KeyBinding, ParentElement, PathPromptOptions, Render, Role, SharedString, Styled,
+    TestSupportExt, Window, div, prelude::*, px, relative,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, StyledExt,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Input, InputState, Textarea, TextareaState},
+    input::{Enter as InputEnter, Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement,
     v_flex,
 };
@@ -25,6 +25,33 @@ use crate::ui::file_crypto::{
 use crate::ui::theme::DarkPalette;
 use crate::ui::trace_view::render_visual_trace;
 
+gpui_kit::actions!(
+    raes_128,
+    [
+        SwitchToTextTab,
+        SwitchToFileTab,
+        SwitchToTraceTab,
+        TriggerPrimaryAction,
+        ToggleSidebar,
+    ]
+);
+
+/// Registers global keyboard shortcuts for the `RaesApp` key context.
+pub fn register_keybindings(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-1", SwitchToTextTab, Some("RaesApp")),
+        KeyBinding::new("cmd-1", SwitchToTextTab, Some("RaesApp")),
+        KeyBinding::new("ctrl-2", SwitchToFileTab, Some("RaesApp")),
+        KeyBinding::new("cmd-2", SwitchToFileTab, Some("RaesApp")),
+        KeyBinding::new("ctrl-3", SwitchToTraceTab, Some("RaesApp")),
+        KeyBinding::new("cmd-3", SwitchToTraceTab, Some("RaesApp")),
+        KeyBinding::new("ctrl-enter", TriggerPrimaryAction, Some("RaesApp")),
+        KeyBinding::new("cmd-enter", TriggerPrimaryAction, Some("RaesApp")),
+        KeyBinding::new("ctrl-b", ToggleSidebar, Some("RaesApp")),
+        KeyBinding::new("cmd-b", ToggleSidebar, Some("RaesApp")),
+    ]);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WorkspaceTab {
     Text,
@@ -32,9 +59,17 @@ enum WorkspaceTab {
     Trace,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileBusyState {
+    Encrypting,
+    Decrypting,
+}
+
 /// Interactive desktop application view for pure-Rust AES-128 encryption and decryption.
 pub struct RaesApp {
+    focus_handle: FocusHandle,
     active_tab: WorkspaceTab,
+    sidebar_collapsed: bool,
     mode: CipherMode,
     padding_mode: PaddingMode,
     key_format: KeyFormat,
@@ -47,6 +82,7 @@ pub struct RaesApp {
     output_text: Entity<TextareaState>,
     file_input_path: Entity<InputState>,
     file_output_path: Entity<InputState>,
+    file_busy: Option<FileBusyState>,
     last_trace: Option<FirstBlockModeTrace>,
     trace_show_all_rounds: bool,
     trace_show_round_keys: bool,
@@ -57,6 +93,9 @@ pub struct RaesApp {
 impl RaesApp {
     /// Creates a new `RaesApp` view with default CBC mode and initialized text inputs.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+
         let key_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("16-byte UTF-8 key or 32-char hex"));
         let iv_input =
@@ -78,7 +117,9 @@ impl RaesApp {
         });
 
         Self {
+            focus_handle,
             active_tab: WorkspaceTab::Text,
+            sidebar_collapsed: false,
             mode: CipherMode::Cbc,
             padding_mode: PaddingMode::Pkcs7,
             key_format: KeyFormat::Utf8,
@@ -91,6 +132,7 @@ impl RaesApp {
             output_text,
             file_input_path,
             file_output_path,
+            file_busy: None,
             last_trace: None,
             trace_show_all_rounds: false,
             trace_show_round_keys: false,
@@ -102,6 +144,40 @@ impl RaesApp {
     fn set_status(&mut self, message: impl Into<SharedString>, is_error: bool) {
         self.status_message = message.into();
         self.status_is_error = is_error;
+    }
+
+    fn switch_tab(
+        &mut self,
+        tab: WorkspaceTab,
+        status: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_tab = tab;
+        self.set_status(status, false);
+        cx.notify();
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        let status = if self.sidebar_collapsed {
+            "Sidebar hidden"
+        } else {
+            "Sidebar shown"
+        };
+        self.set_status(status, false);
+        cx.notify();
+    }
+
+    fn trigger_primary_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_tab {
+            WorkspaceTab::Text => self.run_operation(true, window, cx),
+            WorkspaceTab::File => {
+                if self.file_busy.is_none() {
+                    self.run_file_operation(true, window, cx);
+                }
+            }
+            WorkspaceTab::Trace => {}
+        }
     }
 
     fn run_operation(&mut self, encrypt_op: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -165,9 +241,10 @@ impl RaesApp {
         cx.notify();
     }
 
-    fn apply_test_vector_preset(
+    fn load_test_vector_preset(
         &mut self,
         preset: TestVectorPreset,
+        switch_to_text: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -187,6 +264,10 @@ impl RaesApp {
         self.output_text
             .update(cx, |state, cx| state.set_value("", window, cx));
 
+        if switch_to_text {
+            self.active_tab = WorkspaceTab::Text;
+        }
+
         self.set_status(
             format!(
                 "Loaded preset {} (expected ciphertext: {})",
@@ -197,22 +278,44 @@ impl RaesApp {
         cx.notify();
     }
 
+    fn apply_test_vector_preset(
+        &mut self,
+        preset: TestVectorPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_test_vector_preset(preset, true, window, cx);
+    }
+
+    fn run_trace_empty_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_test_vector_preset(STANDARD_TEST_VECTORS[0], false, window, cx);
+        self.active_tab = WorkspaceTab::Trace;
+        self.run_operation(true, window, cx);
+    }
+
     fn run_file_operation(
         &mut self,
         encrypt_op: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key_text = self.key_input.read(cx).value();
-        let iv_text = self.iv_input.read(cx).value();
+        if self.file_busy.is_some() {
+            return;
+        }
+
+        let mode = self.mode;
+        let key_format = self.key_format;
+        let key_text = self.key_input.read(cx).value().to_string();
+        let iv_format = self.iv_format;
+        let iv_text = self.iv_input.read(cx).value().to_string();
         let in_val = self.file_input_path.read(cx).value();
         let out_val = self.file_output_path.read(cx).value();
 
-        let in_raw = in_val.trim();
+        let in_raw = in_val.trim().to_string();
         let out_raw = out_val.trim();
 
         let output_path = if !in_raw.is_empty() && out_raw.is_empty() {
-            let suggested = suggested_output_path(Path::new(in_raw), encrypt_op);
+            let suggested = suggested_output_path(Path::new(&in_raw), encrypt_op);
             let suggested_str = suggested.to_string_lossy().into_owned();
             self.file_output_path
                 .update(cx, |state, cx| state.set_value(suggested_str, window, cx));
@@ -221,49 +324,76 @@ impl RaesApp {
             PathBuf::from(out_raw)
         };
 
-        let req = FileCryptoRequest {
-            mode: self.mode,
-            key_format: self.key_format,
-            key_text: key_text.as_ref(),
-            iv_format: self.iv_format,
-            iv_text: iv_text.as_ref(),
-            input_path: Path::new(in_raw),
-            output_path: &output_path,
-        };
-
-        let result = if encrypt_op {
-            encrypt_file(&req)
+        self.file_busy = Some(if encrypt_op {
+            FileBusyState::Encrypting
         } else {
-            decrypt_file(&req)
+            FileBusyState::Decrypting
+        });
+        let busy_status = if encrypt_op {
+            "Encrypting file..."
+        } else {
+            "Decrypting file..."
         };
-
-        match result {
-            Ok(res) => {
-                self.last_trace = res.trace;
-                let verb = if encrypt_op {
-                    "Encrypted file"
-                } else {
-                    "Decrypted file"
-                };
-                self.set_status(
-                    format!(
-                        "{verb}: {} bytes -> {} bytes ({}) -> {}",
-                        res.input_bytes,
-                        res.output_bytes,
-                        self.mode.name(),
-                        res.output_path.display()
-                    ),
-                    false,
-                );
-            }
-            Err(err) => {
-                self.set_status(format!("Error: {err}"), true);
-            }
-        }
+        self.set_status(busy_status, false);
         cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let input_path = PathBuf::from(&in_raw);
+                    let req = FileCryptoRequest {
+                        mode,
+                        key_format,
+                        key_text: &key_text,
+                        iv_format,
+                        iv_text: &iv_text,
+                        input_path: &input_path,
+                        output_path: &output_path,
+                    };
+                    if encrypt_op {
+                        encrypt_file(&req)
+                    } else {
+                        decrypt_file(&req)
+                    }
+                })
+                .await;
+
+            let _ = this.update_in(cx, |this, _window, cx| {
+                this.file_busy = None;
+                match result {
+                    Ok(res) => {
+                        this.last_trace = res.trace;
+                        let verb = if encrypt_op {
+                            "Encrypted file"
+                        } else {
+                            "Decrypted file"
+                        };
+                        this.set_status(
+                            format!(
+                                "{verb}: {} bytes -> {} bytes ({}) -> {}",
+                                res.input_bytes,
+                                res.output_bytes,
+                                mode.name(),
+                                res.output_path.display()
+                            ),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        this.set_status(format!("Error: {err}"), true);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn browse_input_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_busy.is_some() {
+            return;
+        }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -315,6 +445,9 @@ impl RaesApp {
     }
 
     fn browse_output_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_busy.is_some() {
+            return;
+        }
         let out_val = self.file_output_path.read(cx).value();
         let in_val = self.file_input_path.read(cx).value();
         let out_trimmed = out_val.trim();
@@ -474,9 +607,7 @@ impl RaesApp {
                     .flex_1()
                     .min_w_0()
                     .child(btn.on_click(cx.listener(move |this, _, _, cx| {
-                        this.active_tab = tab;
-                        this.set_status(status, false);
-                        cx.notify();
+                        this.switch_tab(tab, status, cx);
                     }))),
             )
     }
@@ -952,6 +1083,15 @@ impl RaesApp {
 
     fn render_toolbar(&self, p: &DarkPalette, cx: &mut Context<Self>) -> impl IntoElement {
         let uses_padding = self.mode.uses_padding();
+        let output_empty = self.output_text.read(cx).value().is_empty();
+        let file_busy = self.file_busy.is_some();
+        let file_input_empty = self.file_input_path.read(cx).value().trim().is_empty();
+        let file_output_empty = self.file_output_path.read(cx).value().trim().is_empty();
+        let toggle_label = if self.sidebar_collapsed {
+            "Show Sidebar"
+        } else {
+            "Hide Sidebar"
+        };
 
         let (title, subtitle) = match self.active_tab {
             WorkspaceTab::Text => (
@@ -994,6 +1134,7 @@ impl RaesApp {
 
         let actions = match self.active_tab {
             WorkspaceTab::Text => h_flex()
+                .flex_shrink_0()
                 .gap_2()
                 .items_center()
                 .child(
@@ -1019,6 +1160,7 @@ impl RaesApp {
                         .small()
                         .ghost()
                         .label("Use Output as Input")
+                        .disabled(output_empty)
                         .on_click(cx.listener(|this, _, window, cx| {
                             let output = this.output_text.read(cx).value();
                             this.input_text
@@ -1045,6 +1187,7 @@ impl RaesApp {
                 )
                 .into_any_element(),
             WorkspaceTab::File => h_flex()
+                .flex_shrink_0()
                 .gap_2()
                 .items_center()
                 .child(
@@ -1052,6 +1195,7 @@ impl RaesApp {
                         .small()
                         .primary()
                         .label("Encrypt File")
+                        .disabled(file_busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.run_file_operation(true, window, cx);
                         })),
@@ -1061,6 +1205,7 @@ impl RaesApp {
                         .small()
                         .outline()
                         .label("Decrypt File")
+                        .disabled(file_busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.run_file_operation(false, window, cx);
                         })),
@@ -1070,6 +1215,7 @@ impl RaesApp {
                         .small()
                         .ghost()
                         .label("Use Output as Input")
+                        .disabled(file_output_empty || file_busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             let output = this.file_output_path.read(cx).value();
                             this.file_input_path
@@ -1085,6 +1231,7 @@ impl RaesApp {
                         .small()
                         .ghost()
                         .label("Clear Paths")
+                        .disabled((file_input_empty && file_output_empty) || file_busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.file_input_path
                                 .update(cx, |state, cx| state.set_value("", window, cx));
@@ -1106,6 +1253,7 @@ impl RaesApp {
                 };
 
                 h_flex()
+                    .flex_shrink_0()
                     .gap_2()
                     .items_center()
                     .child(
@@ -1159,6 +1307,7 @@ impl RaesApp {
                             .small()
                             .outline()
                             .label("Copy Trace")
+                            .disabled(self.last_trace.is_none())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let text = this
                                     .last_trace
@@ -1192,12 +1341,25 @@ impl RaesApp {
             .items_center()
             .gap_3()
             .child(
+                Button::new("btn-toggle-sidebar")
+                    .small()
+                    .ghost()
+                    .label(toggle_label)
+                    .accessibility_label(toggle_label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_sidebar(cx);
+                    })),
+            )
+            .child(
                 h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .items_baseline()
                     .gap_3()
-                    .min_w_0()
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(px(15.0))
                             .font_semibold()
                             .text_color(p.text_primary)
@@ -1205,6 +1367,10 @@ impl RaesApp {
                     )
                     .child(
                         div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(12.0))
                             .text_color(p.text_secondary)
                             .child(subtitle),
@@ -1215,6 +1381,7 @@ impl RaesApp {
 
     fn render_text_workspace(&self, p: &DarkPalette, cx: &mut Context<Self>) -> impl IntoElement {
         let mono_font = cx.theme().mono_font_family.clone();
+        let output_empty = self.output_text.read(cx).value().is_empty();
 
         h_flex()
             .size_full()
@@ -1356,6 +1523,7 @@ impl RaesApp {
                                             .small()
                                             .ghost()
                                             .label("Copy Output")
+                                            .disabled(output_empty)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let text = this.output_text.read(cx).value();
                                                 if text.is_empty() {
@@ -1398,132 +1566,189 @@ impl RaesApp {
             )
     }
 
-    fn render_file_workspace(&self, p: &DarkPalette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_file_workspace(
+        &self,
+        p: &DarkPalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let mono_font = cx.theme().mono_font_family.clone();
+        let is_busy = self.file_busy.is_some();
+        let sidebar_w = if self.sidebar_collapsed {
+            px(0.0)
+        } else {
+            px(308.0)
+        };
+        let stage_w = window.viewport_size().width - sidebar_w;
+        let stacked = stage_w < px(760.0);
 
-        v_flex()
-            .size_full()
-            .p_6()
-            .gap_5()
-            // Horizontal Two-Stage Transfer Row
+        let source_card = v_flex()
+            .id("file-source-card")
+            .test_support()
+            .p_4()
+            .gap_3()
+            .rounded(px(10.0))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
             .child(
-                h_flex()
-                    .w_full()
-                    .gap_4()
-                    .items_stretch()
-                    // Source file card
+                v_flex()
+                    .gap_1()
+                    .child(section_label("Source file", p))
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .p_4()
-                            .gap_3()
-                            .rounded(px(10.0))
-                            .bg(p.surface)
-                            .border_1()
-                            .border_color(p.border)
-                            .child(
-                                v_flex()
-                                    .gap_1()
-                                    .child(section_label("Source file", p))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(p.text_secondary)
-                                            .child("Choose any binary or text file on disk."),
-                                    ),
-                            )
-                            .child(
-                                Input::new(&self.file_input_path)
-                                    .id("file-input-path")
-                                    .aria_label("Input File Path")
-                                    .w_full(),
-                            )
-                            .child(
-                                h_flex().child(
-                                    Button::new("btn-browse-input")
-                                        .small()
-                                        .outline()
-                                        .label("Browse...")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.browse_input_file(window, cx);
-                                        })),
-                                ),
-                            ),
-                    )
-                    // Center Pipeline Indicator
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .px_1()
-                            .child(
-                                div()
-                                    .text_size(px(18.0))
-                                    .text_color(p.emerald)
-                                    .child("→"),
-                            )
-                            .child(
-                                div()
-                                    .font_family(mono_font)
-                                    .text_size(px(11.0))
-                                    .text_color(p.text_secondary)
-                                    .child(format!("AES-128-{}", self.mode.name())),
-                            ),
-                    )
-                    // Destination file card
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .p_4()
-                            .gap_3()
-                            .rounded(px(10.0))
-                            .bg(p.surface)
-                            .border_1()
-                            .border_color(p.border)
-                            .child(
-                                v_flex()
-                                    .gap_1()
-                                    .child(section_label("Destination file", p))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(p.text_secondary)
-                                            .child(
-                                                "Leave blank to auto-suggest a safe output path.",
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                Input::new(&self.file_output_path)
-                                    .id("file-output-path")
-                                    .aria_label("Output File Path")
-                                    .w_full(),
-                            )
-                            .child(
-                                h_flex().child(
-                                    Button::new("btn-browse-output")
-                                        .small()
-                                        .outline()
-                                        .label("Save As...")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.browse_output_file(window, cx);
-                                        })),
-                                ),
-                            ),
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(p.text_secondary)
+                            .child("Choose any binary or text file on disk."),
                     ),
             )
-            // Calm safety footnote
+            .child(
+                Input::new(&self.file_input_path)
+                    .id("file-input-path")
+                    .aria_label("Input File Path")
+                    .w_full(),
+            )
+            .child(
+                h_flex().child(
+                    Button::new("btn-browse-input")
+                        .small()
+                        .outline()
+                        .label("Browse...")
+                        .disabled(is_busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.browse_input_file(window, cx);
+                        })),
+                ),
+            );
+        let source_card = if stacked {
+            source_card.w_full()
+        } else {
+            source_card.flex_1().min_w_0()
+        };
+
+        let center_indicator = v_flex()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .px_1()
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(18.0))
+                    .text_color(p.emerald)
+                    .child(if stacked { "↓" } else { "→" }),
+            )
+            .child(
+                div()
+                    .font_family(mono_font)
+                    .text_size(px(11.0))
                     .text_color(p.text_secondary)
+                    .child(format!("AES-128-{}", self.mode.name())),
+            );
+
+        let dest_card = v_flex()
+            .id("file-destination-card")
+            .test_support()
+            .p_4()
+            .gap_3()
+            .rounded(px(10.0))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(section_label("Destination file", p))
                     .child(
-                        "Supports arbitrary binary files up to 128 MiB. Input files are never overwritten in place; output is written atomically via a temporary file.",
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(p.text_secondary)
+                            .child("Leave blank to auto-suggest a safe output path."),
                     ),
             )
+            .child(
+                Input::new(&self.file_output_path)
+                    .id("file-output-path")
+                    .aria_label("Output File Path")
+                    .w_full(),
+            )
+            .child(
+                h_flex().child(
+                    Button::new("btn-browse-output")
+                        .small()
+                        .outline()
+                        .label("Save As...")
+                        .disabled(is_busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.browse_output_file(window, cx);
+                        })),
+                ),
+            );
+        let dest_card = if stacked {
+            dest_card.w_full()
+        } else {
+            dest_card.flex_1().min_w_0()
+        };
+
+        let transfer_row = if stacked {
+            v_flex()
+                .w_full()
+                .gap_3()
+                .items_center()
+                .child(source_card)
+                .child(center_indicator)
+                .child(dest_card)
+                .into_any_element()
+        } else {
+            h_flex()
+                .w_full()
+                .gap_4()
+                .items_stretch()
+                .child(source_card)
+                .child(center_indicator)
+                .child(dest_card)
+                .into_any_element()
+        };
+
+        let mut content = v_flex().w_full().p_6().gap_5();
+        if let Some(busy) = self.file_busy {
+            let msg = match busy {
+                FileBusyState::Encrypting => "Encrypting file...",
+                FileBusyState::Decrypting => "Decrypting file...",
+            };
+            content = content.child(
+                div()
+                    .id("file-busy-banner")
+                    .test_support()
+                    .aria_label(msg)
+                    .w_full()
+                    .px_4()
+                    .py_2p5()
+                    .rounded(px(8.0))
+                    .bg(p.emerald_tint)
+                    .border_1()
+                    .border_color(p.emerald_border)
+                    .text_size(px(12.0))
+                    .font_semibold()
+                    .text_color(p.emerald_text)
+                    .child(msg),
+            );
+        }
+
+        content = content.child(transfer_row).child(
+            div()
+                .text_size(px(12.0))
+                .text_color(p.text_secondary)
+                .child(
+                    "Supports arbitrary binary files up to 128 MiB. Input files are never overwritten in place; output is written atomically via a temporary file.",
+                ),
+        );
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(content)
     }
 
     fn render_trace_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1533,6 +1758,29 @@ impl RaesApp {
             .as_ref()
             .map(|t| format_trace_text(t, self.trace_show_all_rounds))
             .unwrap_or_default();
+
+        let empty_actions = if self.last_trace.is_none() {
+            vec![
+                Button::new("btn-trace-empty-demo")
+                    .small()
+                    .primary()
+                    .label("Run FIPS 197 App. B Demo")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.run_trace_empty_demo(window, cx);
+                    }))
+                    .into_any_element(),
+                Button::new("btn-trace-empty-text")
+                    .small()
+                    .outline()
+                    .label("Go to Text Cipher")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.switch_tab(WorkspaceTab::Text, "Switched to Text mode", cx);
+                    }))
+                    .into_any_element(),
+            ]
+        } else {
+            Vec::new()
+        };
 
         div()
             .id("trace-output")
@@ -1556,6 +1804,7 @@ impl RaesApp {
                         self.trace_show_all_rounds,
                         self.trace_show_round_keys,
                         mono_font,
+                        empty_actions,
                     )),
             )
     }
@@ -1614,49 +1863,74 @@ impl RaesApp {
 }
 
 impl Render for RaesApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = DarkPalette::new();
 
         let workspace_content = match self.active_tab {
             WorkspaceTab::Text => self.render_text_workspace(&p, cx).into_any_element(),
-            WorkspaceTab::File => self.render_file_workspace(&p, cx).into_any_element(),
+            WorkspaceTab::File => self.render_file_workspace(&p, window, cx).into_any_element(),
             WorkspaceTab::Trace => self.render_trace_workspace(cx).into_any_element(),
         };
 
+        let mut main_row = h_flex().flex_1().min_h_0().w_full();
+        if !self.sidebar_collapsed {
+            main_row = main_row.child(self.render_sidebar(&p, cx));
+        }
+        main_row = main_row.child(
+            div()
+                .id("workbench-main")
+                .test_support()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .h_full()
+                .bg(p.canvas)
+                .child(self.render_toolbar(&p, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(workspace_content),
+                ),
+        );
+
         v_flex()
+            .key_context("RaesApp")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &SwitchToTextTab, _, cx| {
+                this.switch_tab(WorkspaceTab::Text, "Switched to Text mode", cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchToFileTab, _, cx| {
+                this.switch_tab(WorkspaceTab::File, "Switched to File mode", cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchToTraceTab, _, cx| {
+                this.switch_tab(
+                    WorkspaceTab::Trace,
+                    "Switched to Step-by-Step Trace view",
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &TriggerPrimaryAction, window, cx| {
+                this.trigger_primary_action(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &InputEnter, window, cx| {
+                if action.secondary {
+                    this.trigger_primary_action(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.toggle_sidebar(cx);
+            }))
             .size_full()
             .bg(p.canvas)
             .text_color(p.text_primary)
             // Main Split Row
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.render_sidebar(&p, cx))
-                    .child(
-                        div()
-                            .id("workbench-main")
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .h_full()
-                            .bg(p.canvas)
-                            .child(self.render_toolbar(&p, cx))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .child(workspace_content),
-                            ),
-                    ),
-            )
+            .child(main_row)
             // Slim IDE-Style Bottom Status Bar
             .child(self.render_status_bar(&p, cx))
     }

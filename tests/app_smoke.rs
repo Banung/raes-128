@@ -38,9 +38,10 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn open_test_app(cx: &mut TestAppContext) -> AnyWindowHandle {
+fn open_test_app_with_size(cx: &mut TestAppContext, width: f32, height: f32) -> AnyWindowHandle {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        raes_128::register_keybindings(cx);
         raes_128::apply_dark_theme(cx);
     });
 
@@ -49,7 +50,7 @@ fn open_test_app(cx: &mut TestAppContext) -> AnyWindowHandle {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
-                    size: size(px(1200.), px(820.)),
+                    size: size(px(width), px(height)),
                 })),
                 ..Default::default()
             },
@@ -65,6 +66,10 @@ fn open_test_app(cx: &mut TestAppContext) -> AnyWindowHandle {
     .expect("render initial frame");
 
     handle
+}
+
+fn open_test_app(cx: &mut TestAppContext) -> AnyWindowHandle {
+    open_test_app_with_size(cx, 1200., 820.)
 }
 
 fn output_text_value(window: &Window) -> String {
@@ -235,6 +240,27 @@ fn encrypts_and_decrypts_file_through_ui(cx: &mut TestAppContext) {
 
         window.click("btn-file-encrypt", cx);
 
+        let busy_banner = window.find("file-busy-banner");
+        assert!(busy_banner.visible(), "expected file-busy-banner to be visible");
+        assert_eq!(busy_banner.label(), Some("Encrypting file..."));
+        assert_eq!(window.find("btn-file-encrypt").disabled(), Some(true));
+        assert_eq!(window.find("btn-file-decrypt").disabled(), Some(true));
+        assert_eq!(window.find("btn-browse-input").disabled(), Some(true));
+        assert_eq!(window.find("btn-browse-output").disabled(), Some(true));
+    })
+    .expect("start file encrypt ui test");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        assert!(
+            window.try_find("file-busy-banner").is_none(),
+            "file-busy-banner should clear after completion"
+        );
+        assert_eq!(window.find("btn-file-encrypt").disabled(), None);
+
         let status = status_text(window);
         assert!(
             status.starts_with("Encrypted file"),
@@ -253,7 +279,19 @@ fn encrypts_and_decrypts_file_through_ui(cx: &mut TestAppContext) {
         window.input(&restored_str, cx);
 
         window.click("btn-file-decrypt", cx);
+        let busy_banner = window.find("file-busy-banner");
+        assert!(busy_banner.visible());
+        assert_eq!(busy_banner.label(), Some("Decrypting file..."));
+        assert_eq!(window.find("btn-file-decrypt").disabled(), Some(true));
+    })
+    .expect("start file decrypt ui test");
 
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        assert!(window.try_find("file-busy-banner").is_none());
         let status = status_text(window);
         assert!(
             status.starts_with("Decrypted file"),
@@ -266,7 +304,7 @@ fn encrypts_and_decrypts_file_through_ui(cx: &mut TestAppContext) {
             "decrypted file bytes should match original bytes"
         );
     })
-    .expect("run file encrypt/decrypt ui test");
+    .expect("finish file decrypt ui test");
 }
 
 #[gpui_kit::test]
@@ -295,7 +333,15 @@ fn shows_error_when_file_input_and_output_paths_match(cx: &mut TestAppContext) {
         window.input(&file_str, cx);
 
         window.click("btn-file-encrypt", cx);
+    })
+    .expect("trigger same-path file encrypt");
 
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        assert!(window.try_find("file-busy-banner").is_none());
         let status = status_text(window);
         assert!(
             status.starts_with("Error:") && status.contains("same file"),
@@ -391,6 +437,13 @@ fn captures_trace_for_decrypt_and_file_operations(cx: &mut TestAppContext) {
         window.click("file-output-path", cx);
         window.input(&enc_str, cx);
         window.click("btn-file-encrypt", cx);
+    })
+    .expect("start trace file encrypt ui test");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
         window.click("tab-trace", cx);
 
         let file_enc_trace = trace_text_value(window);
@@ -576,4 +629,152 @@ fn renders_split_pane_workbench_layout(cx: &mut TestAppContext) {
         assert!(window.find("trace-output").visible());
     })
     .expect("run split-pane workbench layout ui test");
+}
+
+#[gpui_kit::test]
+fn preset_click_from_file_or_trace_switches_to_text_tab(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("tab-file", cx);
+        assert!(window.find("file-source-card").visible());
+
+        window.click("preset-fips197-app-b", cx);
+        assert!(window.find("input-text").visible());
+
+        window.click("tab-trace", cx);
+        assert!(window.find("trace-output").visible());
+
+        window.click("preset-fips197-app-b", cx);
+        assert!(window.find("input-text").visible());
+    })
+    .expect("run preset switch to text tab ui test");
+}
+
+#[gpui_kit::test]
+fn disables_empty_action_controls_until_data_is_populated(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(window.find("btn-copy").disabled(), Some(true));
+        assert_eq!(window.find("btn-swap").disabled(), Some(true));
+
+        window.click("tab-trace", cx);
+        assert_eq!(window.find("btn-copy-trace").disabled(), Some(true));
+
+        window.click("tab-file", cx);
+        assert_eq!(window.find("btn-file-swap").disabled(), Some(true));
+        assert_eq!(window.find("btn-file-clear").disabled(), Some(true));
+
+        window.click("file-input-path", cx);
+        window.input("sample.bin", cx);
+        assert_eq!(window.find("btn-file-clear").disabled(), None);
+        assert_eq!(window.find("btn-file-swap").disabled(), Some(true));
+
+        window.click("file-output-path", cx);
+        window.input("sample.bin.enc", cx);
+        assert_eq!(window.find("btn-file-swap").disabled(), None);
+        assert_eq!(window.find("btn-file-clear").disabled(), None);
+
+        window.click("tab-text", cx);
+        window.click("preset-fips197-app-b", cx);
+        window.click("btn-encrypt", cx);
+
+        assert_eq!(window.find("btn-copy").disabled(), None);
+        assert_eq!(window.find("btn-swap").disabled(), None);
+
+        window.click("tab-trace", cx);
+        assert_eq!(window.find("btn-copy-trace").disabled(), None);
+    })
+    .expect("run empty-state disabled controls ui test");
+}
+
+#[gpui_kit::test]
+fn actionable_trace_empty_state_buttons_work(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("tab-trace", cx);
+        assert!(window.find("trace-empty").visible());
+        assert!(window.find("btn-trace-empty-demo").visible());
+        assert!(window.find("btn-trace-empty-text").visible());
+
+        window.click("btn-trace-empty-text", cx);
+        assert!(window.find("input-text").visible());
+        assert_eq!(status_text(window), "Switched to Text mode");
+
+        window.click("tab-trace", cx);
+        assert!(window.find("trace-empty").visible());
+        window.click("btn-trace-empty-demo", cx);
+
+        assert!(window.try_find("trace-empty").is_none());
+        assert!(window.find("trace-flow").visible());
+        assert!(window.find("trace-round-0").visible());
+    })
+    .expect("run actionable trace empty state ui test");
+}
+
+#[gpui_kit::test]
+fn keyboard_shortcuts_switch_tabs_toggle_sidebar_and_encrypt(cx: &mut TestAppContext) {
+    let handle = open_test_app(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-2", cx);
+        assert!(window.find("file-source-card").visible());
+
+        window.press("ctrl-3", cx);
+        assert!(window.find("trace-output").visible());
+
+        window.press("ctrl-1", cx);
+        assert!(window.find("input-text").visible());
+
+        window.press("ctrl-b", cx);
+        assert!(window.try_find("workbench-sidebar").is_none());
+        assert_eq!(window.find("btn-toggle-sidebar").label(), Some("Show Sidebar"));
+
+        window.press("ctrl-b", cx);
+        assert!(window.find("workbench-sidebar").visible());
+        assert_eq!(window.find("btn-toggle-sidebar").label(), Some("Hide Sidebar"));
+
+        window.click("preset-fips197-app-b", cx);
+        window.click("input-text", cx);
+        window.press("ctrl-enter", cx);
+
+        assert_eq!(output_text_value(window), "3925841d02dc09fbdc118597196a0b32");
+    })
+    .expect("run keyboard shortcuts ui test");
+}
+
+#[gpui_kit::test]
+fn sidebar_collapse_toggle_and_narrow_file_stacking(cx: &mut TestAppContext) {
+    let handle = open_test_app_with_size(cx, 840., 700.);
+
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.find("workbench-sidebar").visible());
+        assert_eq!(window.find("btn-toggle-sidebar").label(), Some("Hide Sidebar"));
+
+        window.click("tab-file", cx);
+        let source = window.find("file-source-card").bounds();
+        let dest = window.find("file-destination-card").bounds();
+        assert!(
+            source.origin.y < dest.origin.y && source.origin.y + source.size.height <= dest.origin.y,
+            "expected vertical non-overlapping stacking on narrow window: source={source:?}, dest={dest:?}"
+        );
+
+        window.click("btn-toggle-sidebar", cx);
+        assert!(window.try_find("workbench-sidebar").is_none());
+        assert_eq!(window.find("btn-toggle-sidebar").label(), Some("Show Sidebar"));
+
+        let source_expanded = window.find("file-source-card").bounds();
+        let dest_expanded = window.find("file-destination-card").bounds();
+        assert!(
+            source_expanded.origin.x < dest_expanded.origin.x,
+            "expected horizontal side-by-side cards after collapsing sidebar: source={source_expanded:?}, dest={dest_expanded:?}"
+        );
+
+        window.click("btn-toggle-sidebar", cx);
+        assert!(window.find("workbench-sidebar").visible());
+        assert_eq!(window.find("btn-toggle-sidebar").label(), Some("Hide Sidebar"));
+    })
+    .expect("run sidebar collapse and narrow file stacking ui test");
 }

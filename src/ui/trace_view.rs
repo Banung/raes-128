@@ -78,10 +78,36 @@ pub fn render_visual_trace(
     show_all_rounds: bool,
     show_round_keys: bool,
     mono_font: SharedString,
+    empty_actions: Vec<AnyElement>,
 ) -> AnyElement {
     let p = DarkPalette::new();
 
     let Some(trace) = trace else {
+        let mut empty_body = v_flex()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(p.text_secondary)
+                    .child(
+                        "No trace captured yet. Run Encrypt or Decrypt in the Text or File tab to inspect block-0 AES-128 state transformations.",
+                    ),
+            );
+
+        if !empty_actions.is_empty() {
+            empty_body = empty_body.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .children(empty_actions),
+            );
+        }
+
         return div()
             .id("trace-empty")
             .test_support()
@@ -91,20 +117,7 @@ pub fn render_visual_trace(
             .border_color(p.border)
             .rounded(px(8.0))
             .p_6()
-            .child(
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(p.text_secondary)
-                            .child(
-                                "No trace captured yet. Run Encrypt or Decrypt in the Text or File tab to inspect block-0 AES-128 state transformations.",
-                            ),
-                    ),
-            )
+            .child(empty_body)
             .into_any_element();
     };
 
