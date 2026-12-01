@@ -3,8 +3,10 @@
 pub mod app;
 pub mod controller;
 pub mod file_crypto;
+pub mod theme;
+pub mod trace_view;
 
-pub use app::RaesApp;
+pub use app::{RaesApp, register_keybindings};
 pub use controller::{
     CiphertextFormat, CryptoRequest, CryptoSuccess, KeyFormat, generate_random_16_bytes,
     generate_random_hex_16, parse_fixed_16, run_decrypt, run_encrypt,
