@@ -44,7 +44,7 @@ impl DarkPalette {
             border_subtle: Hsla::from(rgb(0x1C2533)),
             text_primary: Hsla::from(rgb(0xEDF2F7)),
             text_secondary: Hsla::from(rgb(0x9AA6BA)),
-            text_dim: Hsla::from(rgb(0x6E7C91)),
+            text_dim: Hsla::from(rgb(0x8594A8)),
             emerald: Hsla::from(rgb(0x10B981)),
             emerald_hover: Hsla::from(rgb(0x22C990)),
             emerald_active: Hsla::from(rgb(0x0C9B6B)),
@@ -115,4 +115,179 @@ pub fn apply_dark_theme(cx: &mut App) {
         theme.colors.scrollbar_thumb = p.border;
         theme.colors.scrollbar_thumb_hover = p.text_dim;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::Rgba;
+
+    fn srgb_to_linear(channel: f32) -> f64 {
+        let c = f64::from(channel).clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn relative_luminance(c: Rgba) -> f64 {
+        0.2126 * srgb_to_linear(c.r) + 0.7152 * srgb_to_linear(c.g) + 0.0722 * srgb_to_linear(c.b)
+    }
+
+    fn composite_over(fg: Hsla, bg: Rgba) -> Rgba {
+        let f = fg.to_rgb();
+        let alpha = f.a.clamp(0.0, 1.0);
+        Rgba {
+            r: f.r * alpha + bg.r * (1.0 - alpha),
+            g: f.g * alpha + bg.g * (1.0 - alpha),
+            b: f.b * alpha + bg.b * (1.0 - alpha),
+            a: 1.0,
+        }
+    }
+
+    fn contrast_ratio(fg: Rgba, bg: Rgba) -> f64 {
+        let l1 = relative_luminance(fg);
+        let l2 = relative_luminance(bg);
+        let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    #[test]
+    fn text_dim_matches_wcag_aa_hex() {
+        let p = DarkPalette::new();
+        assert_eq!(p.text_dim, Hsla::from(rgb(0x8594A8)));
+    }
+
+    #[test]
+    fn all_active_text_background_pairs_meet_wcag_aa() {
+        let p = DarkPalette::new();
+
+        let canvas = p.canvas.to_rgb();
+        let surface = p.surface.to_rgb();
+        let surface_elevated = p.surface_elevated.to_rgb();
+        let surface_recessed = p.surface_recessed.to_rgb();
+        let emerald = p.emerald.to_rgb();
+        let emerald_hover = p.emerald_hover.to_rgb();
+        let emerald_active = p.emerald_active.to_rgb();
+        let danger = p.danger.to_rgb();
+
+        let emerald_on_surface = composite_over(p.emerald_tint, surface);
+        let emerald_on_elevated = composite_over(p.emerald_tint, surface_elevated);
+        let amber_on_surface = composite_over(p.amber_tint, surface);
+        let amber_on_elevated = composite_over(p.amber_tint, surface_elevated);
+        let danger_on_canvas = composite_over(p.danger_tint, canvas);
+
+        let pairs = [
+            ("text_primary on canvas", p.text_primary.to_rgb(), canvas),
+            ("text_primary on surface", p.text_primary.to_rgb(), surface),
+            (
+                "text_primary on surface_elevated",
+                p.text_primary.to_rgb(),
+                surface_elevated,
+            ),
+            (
+                "text_primary on surface_recessed",
+                p.text_primary.to_rgb(),
+                surface_recessed,
+            ),
+            (
+                "text_primary on emerald_tint/surface",
+                p.text_primary.to_rgb(),
+                emerald_on_surface,
+            ),
+            (
+                "text_primary on amber_tint/surface",
+                p.text_primary.to_rgb(),
+                amber_on_surface,
+            ),
+            (
+                "text_secondary on canvas",
+                p.text_secondary.to_rgb(),
+                canvas,
+            ),
+            (
+                "text_secondary on surface",
+                p.text_secondary.to_rgb(),
+                surface,
+            ),
+            (
+                "text_secondary on surface_elevated",
+                p.text_secondary.to_rgb(),
+                surface_elevated,
+            ),
+            (
+                "text_secondary on surface_recessed",
+                p.text_secondary.to_rgb(),
+                surface_recessed,
+            ),
+            ("text_dim on canvas", p.text_dim.to_rgb(), canvas),
+            ("text_dim on surface", p.text_dim.to_rgb(), surface),
+            (
+                "text_dim on surface_elevated",
+                p.text_dim.to_rgb(),
+                surface_elevated,
+            ),
+            (
+                "text_dim on surface_recessed",
+                p.text_dim.to_rgb(),
+                surface_recessed,
+            ),
+            (
+                "text_dim on danger_tint/canvas",
+                p.text_dim.to_rgb(),
+                danger_on_canvas,
+            ),
+            ("emerald_ink on emerald", p.emerald_ink.to_rgb(), emerald),
+            (
+                "emerald_ink on emerald_hover",
+                p.emerald_ink.to_rgb(),
+                emerald_hover,
+            ),
+            (
+                "emerald_ink on emerald_active",
+                p.emerald_ink.to_rgb(),
+                emerald_active,
+            ),
+            (
+                "emerald_text on emerald_tint/surface",
+                p.emerald_text.to_rgb(),
+                emerald_on_surface,
+            ),
+            (
+                "emerald_text on emerald_tint/surface_elevated",
+                p.emerald_text.to_rgb(),
+                emerald_on_elevated,
+            ),
+            (
+                "amber_text on amber_tint/surface",
+                p.amber_text.to_rgb(),
+                amber_on_surface,
+            ),
+            (
+                "amber_text on amber_tint/surface_elevated",
+                p.amber_text.to_rgb(),
+                amber_on_elevated,
+            ),
+            (
+                "amber_text on surface_recessed",
+                p.amber_text.to_rgb(),
+                surface_recessed,
+            ),
+            (
+                "danger on danger_tint/canvas",
+                p.danger.to_rgb(),
+                danger_on_canvas,
+            ),
+            ("canvas on danger", canvas, danger),
+        ];
+
+        for (label, fg, bg) in pairs {
+            let ratio = contrast_ratio(fg, bg);
+            assert!(
+                ratio >= 4.5,
+                "{label} contrast ratio {ratio:.2}:1 is below WCAG AA 4.5:1"
+            );
+        }
+    }
 }
