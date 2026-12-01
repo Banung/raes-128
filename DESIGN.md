@@ -8,7 +8,7 @@
 
 - **Cryptography students** studying how `SubBytes`, `ShiftRows`, `MixColumns`, and `AddRoundKey` transform the 4x4 byte state matrix across Rounds 0 through 10.
 - **Educators** demonstrating ECB, CBC, PCBC, CFB, OFB, and CTR data flow and NIST/FIPS 197 test vectors in real time.
-- **Developers** verifying AES-128 cipher outputs, padding behavior (PKCS#7 and Zero Padding), and test vector compliance locally.
+- **Developers** verifying AES-128 cipher outputs, padding behavior (PKCS#7 and None (Raw)), and test vector compliance locally.
 
 ---
 
@@ -69,8 +69,8 @@ RAES-128 pairs two font families provided by `gpui-kit`:
 
 The desktop shell is organized as a focused split-pane workbench (`1200x820` default window):
 
-1. **Collapsible Left Inspector Sidebar (`workbench-sidebar`):** Houses the `RAES-128` (`FIPS 197`) header, workspace navigation (`Text`, `File`, `Trace`), and persistent cipher configuration (Cipher Mode: `ECB`, `CBC`, `PCBC`, `CFB`, `OFB`, `CTR`; Padding: `PKCS#7`, `Zero`; 128-bit Key and IV inputs with format toggles and random generation; and NIST/FIPS 197 test vector presets). Making the sidebar collapsible preserves full horizontal space for wide 4-column round trace layouts on smaller desktop viewports.
-2. **Contextual Top Toolbar:** Displays the active workspace title and subtitle on the left and task-specific primary/secondary actions on the right (such as Encrypt/Decrypt/Copy/Swap in Text Cipher, Encrypt File/Decrypt File in File Cipher, and round/key visibility toggles plus Copy Trace in Step-by-Step Trace).
+1. **Collapsible Left Inspector Sidebar (`workbench-sidebar`):** Houses the `RAES-128` (`FIPS 197`) header, workspace navigation (`Text`, `File`, `Trace`), and persistent cipher configuration (Cipher Mode: `ECB`, `CBC`, `PCBC`, `CFB`, `OFB`, `CTR`; Padding: `PKCS#7`, `None (Raw)`; 128-bit Key and IV inputs with format toggles and random generation; and NIST/FIPS 197 test vector presets). Making the sidebar collapsible preserves full horizontal space for wide 4-column round trace layouts on smaller desktop viewports.
+2. **Contextual Top Toolbar:** Displays the active workspace title and subtitle on the left and task-specific primary/secondary actions on the right (such as Encrypt/Decrypt/Use Output as Input/Clear in the Text Cipher toolbar, with Copy Output in the Output pane header; Encrypt File/Decrypt File in File Cipher; and round/key visibility toggles plus Copy Trace in Step-by-Step Trace).
 3. **Three Task-Driven Workspaces:**
    - **Text Cipher:** Split dual-pane editor for plaintext and ciphertext with per-pane format controls (`UTF-8`, `Hex`, `Base64`).
    - **File Cipher:** Source and destination file path selectors for streaming block/file encryption and decryption.
